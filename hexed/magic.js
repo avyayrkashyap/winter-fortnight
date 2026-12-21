@@ -36,7 +36,7 @@ function makeDot(def) {
 
 function initMagic() {
   layer = createGraphics(width, height);
-  layer.pixelDensity(1);
+  layer.pixelDensity(P.renderScale); // same backing scale as the shader canvas (sketch.js)
   lctx = layer.drawingContext;
   softDot = makeDot(0);
 }
@@ -198,6 +198,64 @@ function addSpark(x, y, ang, sp) {
   sparks.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, t: 0, life: P.sparkLife * rnd(0.5, 1.5), size: P.sparkSize * rnd(0.5, 1.5), seed: Math.random() });
 }
 
+// --- shot: fist → open launches the hand's ball the way the palm faces; the camera frame's edge absorbs it
+const absorbs = [];
+function shoot(o, h) {
+  const F = window.FRAME || { x: 0, y: 0, w: width, h: height };
+  let dx = h.n[0], dy = h.n[1];
+  if (Math.hypot(dx, dy) < 0.35) { dx = h.up.x; dy = h.up.y; } // palm faces the camera: go along the fingers
+  const l = Math.hypot(dx, dy) || 1;
+  dx /= l; dy /= l;
+  const x0 = Math.min(Math.max(h.palm.x, F.x), F.x + F.w), y0 = Math.min(Math.max(h.palm.y, F.y), F.y + F.h);
+  const tx = dx > 0 ? (F.x + F.w - x0) / dx : dx < 0 ? (F.x - x0) / dx : Infinity;
+  const ty = dy > 0 ? (F.y + F.h - y0) / dy : dy < 0 ? (F.y - y0) / dy : Infinity;
+  o.shot = { x0, y0, dx, dy, dist: Math.min(tx, ty), d: 0, t: 0, fly: true, nx: tx < ty ? Math.sign(dx) : 0, ny: tx < ty ? 0 : Math.sign(dy), r: P.shotSize * h.size };
+  Object.assign(o, { x: x0, y: y0, r: o.shot.r, e: Math.max(o.e, 1), blast: 0 });
+}
+
+function stepShot(o, dt) {
+  const s = o.shot;
+  s.t += dt;
+  if (s.fly) {
+    s.d = Math.min(s.dist, s.d + P.shotSpeed * dt);
+    o.x = s.x0 + s.dx * s.d; o.y = s.y0 + s.dy * s.d;
+    o.e = 1; o.r = s.r;
+    if (Math.random() < dt * 60) addSpark(o.x, o.y, Math.atan2(-s.dy, -s.dx) + rnd(-0.5, 0.5), P.sparkSpeed * rnd(0.2, 0.6)); // wake
+    if (s.d >= s.dist) { // impact: glow runs along the wall, sparks skid along it
+      s.fly = false; s.t = 0;
+      const tx = -s.ny, ty = s.nx;
+      absorbs.push({ x: o.x - s.nx * 4, y: o.y - s.ny * 4, tx, ty, t: 0 });
+      for (let n = 0; n < P.shotSparks; n++) {
+        const side = Math.random() < 0.5 ? 1 : -1, sp = P.sparkSpeed * rnd(0.8, 3);
+        addSpark(o.x, o.y, Math.atan2(ty * side - s.ny * 0.3, tx * side - s.nx * 0.3) + rnd(-0.25, 0.25), sp);
+      }
+    }
+  } else { // the edge swallows it
+    const k = Math.min(1, s.t / P.shotAbsorb);
+    o.r = s.r * (1 - k * k); o.e = 1 - k;
+    if (k >= 1) { o.shot = null; o.e = 0; }
+  }
+}
+
+function drawAbsorbs(dt) {
+  const F = window.FRAME || { w: width, h: height };
+  for (let i = absorbs.length - 1; i >= 0; i--) {
+    const a = absorbs[i];
+    a.t += dt;
+    const k = a.t / Math.max(0.2, P.shotAbsorb * 1.5);
+    if (k >= 1) { absorbs.splice(i, 1); continue; }
+    const half = (0.1 + 0.9 * Math.sqrt(k)) * P.shotSpread * Math.min(F.w, F.h) * 0.5, al = (1 - k) * (1 - k);
+    for (const [wid, f] of [[6, 0.35], [1.5, 1]]) {
+      lctx.strokeStyle = `rgba(255,0,0,${al * f})`;
+      lctx.lineWidth = wid;
+      lctx.beginPath();
+      lctx.moveTo(a.x - a.tx * half, a.y - a.ty * half);
+      lctx.lineTo(a.x + a.tx * half, a.y + a.ty * half);
+      lctx.stroke();
+    }
+  }
+}
+
 function stepMagic(hs, g, dt) {
   T += dt;
   const merged = hs.length === 2 && P.facingAction.includes('merge') ? g.facing : 0;
@@ -209,6 +267,7 @@ function stepMagic(hs, g, dt) {
   orbs.forEach((o, i) => {
     const h = hs[i];
     o.hand = h || null;
+    if (o.shot) { stepShot(o, dt); return; } // a shot ball ignores its hand until the edge swallows it
     let te = 0;
     if (h) {
       const m = mapped(h);
@@ -244,14 +303,16 @@ function stepMagic(hs, g, dt) {
         orbs.forEach((q) => { if (q.e > 0.05 && Math.hypot(h.tips[1].x - q.x, h.tips[1].y - q.y) < q.r * 2) q.spin = Math.max(q.spin, Math.min(4, P.stir * v * 0.3)); });
       }
       mm.rel = rel;
-      // nova triggers
-      const fistT = P.novaTrigger === 'fist → open' || P.novaTrigger === 'both';
-      const pinchT = P.novaTrigger === 'pinch release' || P.novaTrigger === 'both';
+      // fist → open quickly: shoot (or nova); pinch release: nova
       if (h.open < 0.25) mm.fistAt = T;
       const at = o.e > 0.1 ? o : h.palm; // no ball → burst from the palm
-      if (fistT && h.open > 0.75 && T - (mm.fistAt ?? -9) < 0.6) { mm.fistAt = -9; triggerNova(at.x, at.y); }
+      if (h.open > 0.75 && T - (mm.fistAt ?? -9) < 0.6) {
+        mm.fistAt = -9;
+        if (P.openAction === 'shoot') { if (g.facing < 0.3) shoot(o, h); } // palms facing: the ball between the hands wins
+        else if (P.openAction === 'nova') triggerNova(at.x, at.y);
+      }
       if (h.pinch > 0.8) mm.pinched = true;
-      else if (h.pinch < 0.3 && mm.pinched) { mm.pinched = false; if (pinchT) triggerNova(at.x, at.y); }
+      else if (h.pinch < 0.3 && mm.pinched) { mm.pinched = false; if (P.novaTrigger === 'pinch release') triggerNova(at.x, at.y); }
     } else mem[i] = {};
     o.e += (te - o.e) * Math.min(1, dt * 5);
     o.blast *= Math.exp(-dt * (1 + 4 * P.containment)); // containment pulls a blown-out ball back
@@ -270,6 +331,8 @@ function stepMagic(hs, g, dt) {
   lctx.globalCompositeOperation = 'lighter';
   const segs = [[], [], [], []]; // line segments bucketed by brightness: 4 stroke calls instead of thousands
   const seg = (a, x0, y0, x1, y1) => { if (a > 0.01) segs[Math.min(3, (a * 4) | 0)].push(x0, y0, x1, y1); };
+
+  drawAbsorbs(dt);
 
   // --- idle hands: flickering embers on the joints, a glow in the palm, sparks drifting off.
   // Fades out as that hand's ball forms (pinch / palms facing).

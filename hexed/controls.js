@@ -1,7 +1,8 @@
 // Every knob for Hexed Hands. Each row: [key, default, ...lil-gui args, tooltip]. P is built from this table.
-// The panel is dev-only (localhost or ?dev in the URL); the published page runs on these defaults.
-// In dev, settings autosave to localStorage; hover any control for what it does. 'h' hides the panel.
-const DEV = ['localhost', '127.0.0.1'].includes(location.hostname) || new URLSearchParams(location.search).has('dev');
+// The panel is dev-only (localhost or ?dev in the URL; ?prod on localhost previews the published page).
+// The published page runs on these defaults. In dev, settings autosave to localStorage; 'h' hides the panel.
+const QS = new URLSearchParams(location.search);
+const DEV = (['localhost', '127.0.0.1'].includes(location.hostname) || QS.has('dev')) && !QS.has('prod');
 
 // hand embers / hand sparks / spark lines palettes: [core, glow, edge], same light pattern as magenta
 const HAND_PALETTES = {
@@ -26,6 +27,14 @@ const SPEC = [
     ['pointThreshold', 0.8, 0.3, 1, 0.01, 'How exactly the fingers must point at each other'],
     ['arcJitter', 0.31, 0, 1, 0.01, 'Crackle of the spark lines'],
     ['arcStrands', 3, 1, 8, 1, 'Number of spark lines'],
+  ]],
+  ['Shoot', true, [
+    ['openAction', 'shoot', ['shoot', 'nova', 'off'], 'Fist → open quickly: shoot a glow ball the way your palm faces (along your fingers if the palm faces the camera) until the frame edge absorbs it, or fire a nova'],
+    ['shotSpeed', 1400, 200, 4000, 10, 'Flight speed (px/s)'],
+    ['shotSize', 0.35, 0.05, 1.5, 0.01, 'Ball radius, × hand size'],
+    ['shotAbsorb', 0.6, 0.1, 2, 0.01, 'Seconds the edge takes to swallow the ball'],
+    ['shotSpread', 0.5, 0, 1.5, 0.01, 'How far the glow runs along the edge on impact'],
+    ['shotSparks', 80, 0, 400, 1, 'Sparks that skid along the edge on impact'],
   ]],
   ['Hand embers', true, [
     ['handColor', 'magenta', Object.keys(HAND_PALETTES), 'Color of the hand embers, hand sparks and spark lines (the ball keeps the Look colors)'],
@@ -115,9 +124,11 @@ const SPEC = [
     ['bloomRadius', 28, 1, 60, 1, 'Glow spread (px)'],
     ['videoDim', 0.3, 0, 1, 0.01, 'Darken the webcam around the magic'],
     ['showVideo', true, 'Off = black background, to judge the effect alone'],
+    ['decor', true, 'Camera frame, title and color picker (the published look). Off = full-screen camera'],
+    ['renderScale', 0.6, 0.3, 1, 0.05, 'Render resolution, × screen pixels. Lower = faster (and faster hand tracking), softer'],
   ]],
   ['Nova', false, [
-    ['novaTrigger', 'fist → open', ['fist → open', 'pinch release', 'both', 'off'], 'Gesture that fires a nova (n key always works)'],
+    ['novaTrigger', 'off', ['pinch release', 'off'], 'Releasing a pinch fires a nova (fist → open can too: Shoot → openAction; n key always works)'],
     ['novaStrength', 1, 0, 3, 0.01, 'Ring + flash brightness'],
     ['novaSpeed', 900, 100, 3000, 10, 'Ring expansion (px/s)'],
     ['novaWidth', 30, 2, 200, 1, 'Ring thickness (px)'],

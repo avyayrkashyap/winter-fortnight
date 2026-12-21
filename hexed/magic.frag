@@ -13,7 +13,9 @@ varying vec2 vTexCoord; // (0,0) = top-left
 uniform sampler2D u_video;   // mirrored webcam, cover-fit via u_videoScale
 uniform sampler2D u_magic;   // particle layer, heat = .a
 uniform vec2  u_resolution;  // canvas px
-uniform vec2  u_videoScale;
+uniform vec2  u_videoScale;  // cover-fit of the video into the frame
+uniform vec4  u_frame;       // camera frame x, y, w, h px (top-left); full screen when decor is off
+uniform float u_frameR;      // frame corner radius px
 uniform float u_floor;       // 8-bit trail-fade residue, removed from every heat tap
 uniform float u_time;
 uniform float u_showVideo;
@@ -124,7 +126,13 @@ void main() {
   // ---- color, tonemap, composite
   L = max(hueRotate(L, u_hue), 0.0);
   vec3 m = 1.0 - exp(-L * u_intensity);
-  vec3 v = texture2D(u_video, (uv + warp - 0.5) * u_videoScale + 0.5).rgb * u_showVideo;
+  // webcam inside the rounded frame, night-violet backdrop outside it (magic still draws everywhere)
+  vec2 fuv = ((uv + warp) * u_resolution - u_frame.xy) / u_frame.zw;
+  vec3 v = texture2D(u_video, (fuv - 0.5) * u_videoScale + 0.5).rgb * u_showVideo;
+  vec2 fq = abs(p - u_frame.xy - u_frame.zw * 0.5) - u_frame.zw * 0.5 + u_frameR;
+  float sd = length(max(fq, 0.0)) + min(max(fq.x, fq.y), 0.0) - u_frameR; // rounded-rect distance, < 0 inside
+  vec3 bg = mix(vec3(0.15, 0.06, 0.27), vec3(0.035, 0.012, 0.08), clamp(length(uv - vec2(0.5, 0.45)) * 1.5, 0.0, 1.0));
+  v = mix(v, bg, smoothstep(-1.0, 1.0, sd));
   v *= 1.0 - u_videoDim * clamp(halo * 0.8 + (b2.x + b2.y) * 1.5, 0.0, 1.0);
   v += v * m * 0.6;                       // the magic lights what's near it (skin goes warm)
   vec3 col = 1.0 - (1.0 - v) * (1.0 - m); // screen: video untouched where there's no magic

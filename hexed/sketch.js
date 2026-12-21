@@ -12,28 +12,42 @@ function preload() {
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
-  pixelDensity(1); // shader px == canvas px, and 4x fewer fragments on retina
+  pixelDensity(1); // main canvas: only the debug overlay draws here
+  // the shader canvas is shown directly (no full-screen copy per frame), rendered at renderScale × screen px and
+  // upscaled by the browser: the webcam is only 640x480 and the glow is soft, so it costs little and frees the GPU
+  // the hand tracker shares. Coordinates stay in CSS px everywhere; only the backing store shrinks.
   fx = createGraphics(width, height, WEBGL);
+  fx.pixelDensity(P.renderScale);
   fx.noStroke();
+  Object.assign(fx.elt.style, { display: 'block', position: 'fixed', inset: '0' });
+  drawingContext.canvas.before(fx.elt); // main canvas stays on top for the debug overlay
   setupHands();
   initMagic();
   initControls(() => triggerNova());
+  initDecor();
 }
+
+let debugShown = false;
 
 function draw() {
   const dt = Math.min(deltaTime / 1000, 0.05);
+  if (fx.pixelDensity() !== P.renderScale) { fx.pixelDensity(P.renderScale); layer.pixelDensity(P.renderScale); }
   const hs = getHands();
   const g = gestures(hs);
   stepMagic(hs, g, dt);
+  updateDecor(hs);
 
-  const vw = video.width || width, vh = video.height || height, s = Math.max(width / vw, height / vh);
+  const F = window.FRAME || { x: 0, y: 0, w: width, h: height, r: 0 }; // camera frame (decor.js)
+  const vw = video.width || F.w, vh = video.height || F.h, s = Math.max(F.w / vw, F.h / vh);
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
   const [o0, o1] = orbs;
   fx.shader(sh); // must precede setUniform
   sh.setUniform('u_video', video);
   sh.setUniform('u_magic', layer);
   sh.setUniform('u_resolution', [width, height]);
-  sh.setUniform('u_videoScale', [width / (vw * s), height / (vh * s)]);
+  sh.setUniform('u_videoScale', [F.w / (vw * s), F.h / (vh * s)]);
+  sh.setUniform('u_frame', [F.x, F.y, F.w, F.h]);
+  sh.setUniform('u_frameR', F.r);
   sh.setUniform('u_floor', Math.min(Math.floor(0.5 / (1 - P.trail)) + 1, 255) / 255); // alpha that 8-bit fading can never remove
   sh.setUniform('u_time', T);
   sh.setUniform('u_showVideo', P.showVideo ? 1 : 0);
@@ -57,8 +71,7 @@ function draw() {
   sh.setUniform('u_novaWidth', P.novaWidth);
   sh.setUniform('u_novaFlash', P.novaFlash);
   fx.rect(-width / 2, -height / 2, width, height);
-  image(fx, 0, 0);
-  if (P.debug) drawHandDebug(hs, g);
+  if (P.debug || debugShown) { clear(); debugShown = P.debug; if (P.debug) drawHandDebug(hs, g); }
 }
 
 function keyPressed() {

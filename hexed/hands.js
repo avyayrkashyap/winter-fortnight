@@ -29,7 +29,9 @@
 
   // ml5 result -> { k: screen px, n: unit palm normal out of the palm (x right, y down, z away from camera) }
   function live(h) {
-    const vw = video.width, vh = video.height, s = Math.max(width / vw, height / vh);
+    // video is cover-fit into the camera frame (decor.js FRAME; full screen when decor is off), same as magic.frag
+    const F = window.FRAME || { x: 0, y: 0, w: width, h: height };
+    const vw = video.width, vh = video.height, s = Math.max(F.w / vw, F.h / vh);
     const [w, i, p] = [0, 5, 17].map((j) => h.keypoints3D[j]);
     const a = [i.x - w.x, i.y - w.y, i.z - w.z], b = [p.x - w.x, p.y - w.y, p.z - w.z];
     // ml5 1.5.1 (tfjs runtime) flips the input image itself, so 2D, 3D and handedness all live in the mirrored frame and
@@ -37,7 +39,7 @@
     // (away), hence -1 for 'Right'. Derived from the ml5 source, not seen on a live camera: P.flipNormal is the calibration knob.
     const sign = (h.handedness === 'Right' ? -1 : 1) * (P.flipNormal ? -1 : 1);
     return {
-      k: h.keypoints.map((q) => ({ x: (q.x - vw / 2) * s + width / 2, y: (q.y - vh / 2) * s + height / 2 })),
+      k: h.keypoints.map((q) => ({ x: (q.x - vw / 2) * s + F.x + F.w / 2, y: (q.y - vh / 2) * s + F.y + F.h / 2 })),
       n: norm3([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]).map((c) => c * sign),
     };
   }

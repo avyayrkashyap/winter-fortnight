@@ -18,10 +18,10 @@ Open http://localhost:8000 in Chrome or Safari. The Claude app's preview pane bl
 | gesture | effect (knob) |
 |---|---|
 | hands idle | embers flicker on the fingers and the palm glows (**Hand embers**), sparks fly off (**Hand sparks**: source, direction, bursts, motion, shape, definition, life, physics) |
-| pinch | a ball forms on the pinch point (`pinchRadius`, `pinchLift`); release can fire a nova |
+| pinch | a ball forms on the pinch point (`pinchRadius`, `pinchLift`); release can fire a nova (`novaTrigger`) |
 | palms facing each other | a ball forms between the hands, threads stream palm to palm (`facingAction`, `mergeGrow`) |
 | index fingers pointing at each other | spark lines connect the fingertips (`pointAction`, `arcStrands`, `arcJitter`) |
-| fist → open quickly | nova (`novaTrigger`) |
+| fist → open quickly | a glow ball shoots the way your palm faces (along the fingers if it faces the camera), hits the frame edge and is absorbed; not while palms face each other (**Shoot** folder; `openAction` can fire a nova instead) |
 | hand height / left-right | intensity, size, speed or hue (`heightTo`, `xTo`) |
 | fingers wiggling near the ball | spins it faster (`stir`) |
 

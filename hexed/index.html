@@ -2,11 +2,61 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Hexed Hands</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Alegreya:ital@1&family=Grenze+Gotisch:wght@800&display=swap" rel="stylesheet" />
     <style>
+      :root { --violet: 26, 11, 46; --ink: #071423; --cream: #fff1d6; --rim: #7ff3ff; --title: clamp(40px, 8.5vmin, 104px); }
       html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
       canvas { display: block; }
+      .p5Canvas { position: fixed; inset: 0; }
+      .lil-gui.root { z-index: 10; }
+
+      /* camera frame < gilt ornaments + stars < title, hint, picker. Only the picker takes pointer events */
+      #decor { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+      #decor.off { display: none; }
+      #ornaments { position: absolute; inset: 0; will-change: transform; }
+      /* thin gilt double line; inner shadow softens the video's edge */
+      #frame {
+        position: absolute; box-sizing: border-box; border: 1.5px solid rgba(233, 201, 123, 0.9);
+        box-shadow: 0 0 0 5px #0d0619, 0 0 0 6px rgba(233, 201, 123, 0.45), 0 0 40px rgba(255, 190, 110, 0.12),
+          inset 0 0 60px rgba(var(--violet), 0.6);
+      }
+      #title {
+        position: absolute; top: 1.5vmin; left: 50%; transform: translateX(-50%); margin: 0; white-space: nowrap;
+        font: 800 var(--title) / 1 'Grenze Gotisch', Georgia, serif; letter-spacing: 0.01em;
+        background: linear-gradient(to bottom, #fffbe9 15%, #ffd97a 55%, #ff9f3a 95%); -webkit-background-clip: text; background-clip: text; color: transparent;
+        filter: drop-shadow(0 0.06em 0 #2a0b26) drop-shadow(0 0 0.02em #2a0b26) drop-shadow(0 0 22px rgba(255, 170, 80, 0.3));
+      }
+      #hint {
+        position: absolute; left: 50%; transform: translateX(-50%); margin: 0; /* top: inside the frame, set by decor.js */
+        width: max-content; max-width: min(88vw, 60ch); text-align: center;
+        font: italic clamp(14px, 2.1vmin, 19px) / 1.4 'Alegreya', Georgia, serif; color: rgba(255, 241, 214, 0.88);
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85); transition: opacity 1.5s;
+      }
+      #hint.faded { opacity: 0; }
+      /* picker: a cartouche that breaks the frame's bottom line (same fill as the frame's gap), flat dots, gold ring on the chosen one */
+      #palette {
+        position: absolute; left: 50%; transform: translate(-50%, -50%); /* top: the frame's bottom edge, set by decor.js */
+        display: flex; align-items: center; gap: 6px; padding: 4px 18px; background: #0d0619;
+        pointer-events: auto; font: italic 15px 'Alegreya', Georgia, serif; color: rgba(255, 241, 214, 0.85);
+      }
+      #palette::before, #palette::after {
+        content: ''; position: absolute; top: calc(50% - 3px); width: 6px; height: 6px; background: #e9c97b; transform: rotate(45deg);
+      }
+      #palette::before { left: -3px; }
+      #palette::after { right: -3px; }
+      #palette span { min-width: 4.4em; margin-left: 8px; white-space: nowrap; }
+      #palette button {
+        width: 24px; height: 24px; padding: 5px; border: 0; border-radius: 50%; cursor: pointer;
+        background: color-mix(in srgb, var(--core) 70%, var(--edge)) content-box;
+        outline: 1px solid transparent; outline-offset: -1px; transition: outline-color 0.2s;
+      }
+      #palette button:hover { outline-color: rgba(233, 201, 123, 0.45); }
+      #palette button[aria-pressed='true'] { outline-color: #e9c97b; }
+      #palette button:focus-visible { outline: 1.5px solid var(--cream); }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/lil-gui@0.20/dist/lil-gui.umd.min.js"></script>
     <!-- p5 1.11.10: ml5 1.x still supports p5 1.x preload() -->
@@ -14,9 +64,15 @@
     <script src="https://unpkg.com/ml5@1/dist/ml5.min.js"></script>
   </head>
   <body>
+    <div id="decor">
+      <div id="frame"></div>
+      <h1 id="title">Hexed Hands</h1>
+      <p id="hint">Allow the camera, then raise your hands</p>
+      <nav id="palette" aria-label="Magic color"><span aria-live="polite"></span></nav>
+    </div>
     <script>
       // http.server sends no cache headers, so browsers keep serving stale copies; force fresh ones each load
-      for (const f of ['controls', 'hands', 'magic', 'sketch']) document.write(`<script src="${f}.js?${Date.now()}"><\/script>`);
+      for (const f of ['controls', 'hands', 'magic', 'decor', 'sketch']) document.write(`<script src="${f}.js?${Date.now()}"><\/script>`);
     </script>
   </body>
 </html>
