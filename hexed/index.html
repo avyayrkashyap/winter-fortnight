@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hexed Hands</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      canvas { display: block; }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/lil-gui@0.20/dist/lil-gui.umd.min.js"></script>
+    <!-- p5 1.11.10: ml5 1.x still supports p5 1.x preload() -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.10/p5.min.js"></script>
+    <script src="https://unpkg.com/ml5@1/dist/ml5.min.js"></script>
+  </head>
+  <body>
+    <script>
+      // http.server sends no cache headers, so browsers keep serving stale copies; force fresh ones each load
+      for (const f of ['controls', 'hands', 'magic', 'sketch']) document.write(`<script src="${f}.js?${Date.now()}"><\/script>`);
+    </script>
+  </body>
+</html>
