@@ -2,7 +2,7 @@
   "name": "skylight-events",
   "private": true,
   "version": "0.0.1",
-  "description": "Option+Tab window switcher and live log of macOS WindowServer events, built on the private SkyLight framework",
+  "description": "Option+Tab window switcher with Spaces, built on macOS's private SkyLight framework",
   "main": "main.js",
   "scripts": {
     "prestart": "npm run build",

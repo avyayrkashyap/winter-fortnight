@@ -9,9 +9,6 @@ const path = require('node:path')
 // The overlay never takes keyboard focus. Instead these keys are claimed system-wide, and only while it is open.
 const OPEN_KEYS = { 'Alt+Left': 'left', 'Alt+Right': 'right', 'Alt+Up': 'up', 'Alt+Down': 'down', 'Alt+Escape': 'escape' }
 const QUICK_TAP = 120 // ms. Released sooner than this, it switches without showing the overlay.
-// SkyLight events after which another window may be the focused one:
-// closed, reordered, on screen, off screen, created, destroyed, Space switched, app switched
-const REFOCUS = [804, 808, 815, 816, 1325, 1326, 1401, 1508]
 const LAND = 260 // ms for windows to glide from the overlay to their real place, as in overlay.html
 const GAP = 8 // points between the windows of a Space, as in macOS's own tiling
 const LAYOUTS = [2, 3, '1+2', 4] // halves, thirds, a half and two quarters, quarters. In the order of the icons in overlay.html.
@@ -95,6 +92,9 @@ function rowOf(apps, spaces, areaOf) {
     .sort((x, y) => rankOf(x) - rankOf(y))
 }
 
+// A helper that ends this way was stopped along with the app, for example by Ctrl-C. Otherwise something went wrong.
+const wasStopped = signal => ['SIGINT', 'SIGTERM', 'SIGHUP'].includes(signal)
+
 async function startSwitcher({ onProblem }) {
   const overlay = new BrowserWindow({
     type: 'panel', show: false, frame: false, transparent: true, hasShadow: false, roundedCorners: false, focusable: false,
@@ -134,7 +134,8 @@ async function startSwitcher({ onProblem }) {
   helper.stderr.on('data', text => { problem += text })
   helper.stdin.on('error', () => {})
   helper.on('error', err => { problem = err.message })
-  helper.on('close', () => {
+  helper.on('close', (_, signal) => {
+    if (wasStopped(signal)) return
     close()
     globalShortcut.unregisterAll()
     onProblem(`Option+Tab stopped working. ${problem.trim()} Restart the app to try again.`)
@@ -228,7 +229,9 @@ async function startSwitcher({ onProblem }) {
   }
 
   function onList(list) {
-    apps = list
+    // This app has no windows to switch to. If it is in front, after a click on its Dock icon, the next app is the one to go to.
+    const ours = list[0]?.pid === process.pid
+    apps = list.filter(a => a.pid !== process.pid)
     const front = apps[0]?.windows.find(w => w.onScreen)
     if (front) {
       // A Space is used as a whole. Opening it gives each of its apps a turn in front, so they all move up in macOS's order.
@@ -246,7 +249,7 @@ async function startSwitcher({ onProblem }) {
     }
     if (queued && !state && apps.length) {
       const row = rowNow()
-      const at = Math.max(0, row.findIndex(e => e.windows.includes(front))) // the first one, unless it is in a fresh Space
+      const at = ours ? row.length - 1 : Math.max(0, row.findIndex(e => e.windows.includes(front))) // the first one, unless it is in a fresh Space
       select(queued.reduce(move, { row, at, win: 0, zone: 'row' }))
     }
     // Parked windows can only be photographed tiny or not at all, so they keep the picture from when they were on stage.
@@ -347,9 +350,10 @@ async function startSwitcher({ onProblem }) {
 
   const overlayId = Number(overlay.getMediaSourceId().split(':')[1])
   return {
-    isOurs: windowId => windowId === overlayId || windowId === backdropId,
+    // Each event from the listener means another window may be the focused one.
     onEvent(e) {
-      if (REFOCUS.includes(e.id)) stage()
+      if (e.window && (e.window === overlayId || e.window === backdropId)) return
+      stage()
       // These say when a window may have come on stage: created, on screen, Space or app switched.
       if (![1325, 815, 1401, 1508].includes(e.id)) return
       clearTimeout(settleTimer)
@@ -359,4 +363,4 @@ async function startSwitcher({ onProblem }) {
   }
 }
 
-module.exports = { startSwitcher, move, put, places, rowOf }
+module.exports = { startSwitcher, wasStopped, move, put, places, rowOf }

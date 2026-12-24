@@ -1,33 +1,24 @@
-const { app, BrowserWindow } = require('electron')
+const { app, BrowserWindow, dialog } = require('electron')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const path = require('node:path')
-const { startSwitcher } = require('./switcher.js')
+const { startSwitcher, wasStopped } = require('./switcher.js')
 
-let log, listener, switcher
-const problems = []
-
-function tellLog(channel, value) {
-  if (log && !log.isDestroyed()) log.webContents.send(channel, value)
-}
+let listener, switcher
+const reported = new Set()
 
 function report(problem) {
-  problems.push(problem)
-  tellLog('problem', problem)
+  if (reported.has(problem)) return
+  reported.add(problem)
+  console.error(problem)
+  show(problem)
 }
 
-function openLog() {
-  log = new BrowserWindow({
-    width: 940,
-    height: 640,
-    minWidth: 620,
-    minHeight: 360,
-    titleBarStyle: 'hiddenInset',
-    webPreferences: { preload: path.join(__dirname, 'preload.js') },
-  })
-  log.on('closed', () => { log = null })
-  log.webContents.on('did-finish-load', () => problems.forEach(p => tellLog('problem', p)))
-  log.loadFile(path.join(__dirname, 'index.html'))
+// The box stops everything until it is closed, so it waits for the switcher, which would cover it.
+function show(problem) {
+  if (BrowserWindow.getAllWindows().some(w => w.isVisible())) return setTimeout(show, 200, problem)
+  app.focus({ steal: true }) // or the box could open behind other windows
+  dialog.showErrorBox('Option+Tab has a problem', problem)
 }
 
 function startListener() {
@@ -35,24 +26,18 @@ function startListener() {
   let problem = ''
   listener.stderr.on('data', text => { problem += text })
   listener.on('error', err => { problem = err.message })
-  listener.on('close', () => report(`Not receiving events. ${problem.trim()} Restart the app to try again.`))
-  createInterface({ input: listener.stdout }).on('line', line => {
-    const e = JSON.parse(line)
-    if (e.window && switcher?.isOurs(e.window)) return // our own overlay and backdrop
-    switcher?.onEvent(e)
-    tellLog('event', e)
+  listener.on('close', (_, signal) => {
+    if (!wasStopped(signal)) report(`It no longer notices when windows change. ${problem.trim()} Restart the app to try again.`)
   })
+  createInterface({ input: listener.stdout }).on('line', line => switcher?.onEvent(JSON.parse(line)))
 }
 
 app.whenReady().then(async () => {
-  openLog()
+  app.dock.setIcon(path.join(__dirname, 'icon.png'))
   startListener()
   switcher = await startSwitcher({ onProblem: report })
 })
 
-// Closing the log keeps Option+Tab running. The Dock icon opens the log again.
-app.on('window-all-closed', () => {})
-app.on('activate', () => { if (app.isReady() && !log) openLog() })
 app.on('will-quit', () => {
   listener?.kill()
   switcher?.stop()
