@@ -6,7 +6,7 @@ function view({ step, allowed, pictures }) {
   return ['welcome', allowed ? 'access-on' : 'access', pictures ? 'pictures-on' : 'pictures', 'switch', 'space', 'focus'][step]
 }
 
-window.skylight.onTutorial(state => {
+window.skytiles.onTutorial(state => {
   const now = $(view(state))
   // The two steps to try out: once it's done, moving on is the main thing.
   for (const what of ['switch', 'space']) {
@@ -29,6 +29,6 @@ window.skylight.onTutorial(state => {
 
 document.addEventListener('click', ({ target }) => {
   const { step, do: action, value } = target.closest('button')?.dataset ?? {}
-  if (step) window.skylight.tutorial('step', Number(step))
-  if (action) window.skylight.tutorial(action, value === 'on')
+  if (step) window.skytiles.tutorial('step', Number(step))
+  if (action) window.skytiles.tutorial(action, value === 'on')
 })

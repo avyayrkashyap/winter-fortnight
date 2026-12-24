@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { startSwitcher, wasStopped } = require('./switcher.js')
 
-const NAME = 'Skylight' // a working name. It is also written in tutorial.html and about.html.
+const NAME = app.name // "productName" in package.json, which also names the folder for its settings. Written out in tutorial.html and about.html.
 const VERSION = app.getVersion()
 
 if (!app.requestSingleInstanceLock()) app.exit() // every copy would answer Option+Tab
