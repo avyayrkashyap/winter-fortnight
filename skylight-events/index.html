@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>SkyLight Events</title>
+    <style>
+      /* The sidebar is the sky: daylight in light mode, dusk in dark. Colour marks what an event is about. */
+      :root {
+        color-scheme: light dark;
+        --sky: light-dark(#cbe1f1, #1c3049);
+        --page: light-dark(#f8fbfd, #121e2e);
+        --ink: light-dark(#14263a, #e2ecf5);
+        --quiet: light-dark(#4d6479, #93a9bf);
+        --line: light-dark(#dbe6ef, #21334a);
+        --window: light-dark(#1763a6, #7dbdf5);
+        --space: light-dark(#94520a, #f2b567);
+        --app: light-dark(#24703f, #82d19b);
+        --other: light-dark(#6b4796, #c4a4ec);
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; height: 100vh; display: grid; grid-template-columns: 236px 1fr; background: var(--page); color: var(--ink); font: 13px/1.4 system-ui, sans-serif; }
+
+      aside { background: var(--sky); padding: 52px 10px 14px; overflow-y: auto; -webkit-app-region: drag; }
+      fieldset { border: 0; margin: 0 0 16px; padding: 0; }
+      legend { padding: 0 8px 4px; font-weight: 600; color: var(--c); }
+      aside label { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; -webkit-app-region: no-drag; }
+      aside label:hover { background: color-mix(in srgb, var(--page) 45%, transparent); }
+      aside input { margin: 0; accent-color: var(--c); }
+      output { margin-left: auto; font-variant-numeric: tabular-nums; }
+      .unseen output { color: var(--quiet); }
+
+      main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+      header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
+      header > * { -webkit-app-region: no-drag; }
+      header input { flex: 1; min-width: 0; }
+      header input, button { font: inherit; color: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; }
+      button:hover { background: var(--line); }
+      :focus-visible { outline: 2px solid var(--window); outline-offset: 1px; }
+
+      #stopped { margin: 0; padding: 10px 14px; background: light-dark(#fde8dc, #4a2a1c); }
+      #scroll { flex: 1; overflow-y: auto; }
+      #empty { padding: 28px 14px; max-width: 52ch; color: var(--quiet); }
+      table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+      th { position: sticky; top: 0; background: var(--page); text-align: left; font-weight: 500; color: var(--quiet); }
+      th, td { padding: 4px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      td { border-bottom: 1px solid var(--line); user-select: text; }
+      td:nth-child(2) { color: var(--c); font-weight: 500; }
+      td:first-child, td:last-child { color: var(--quiet); }
+      .window { --c: var(--window); } .space { --c: var(--space); } .app { --c: var(--app); } .other { --c: var(--other); }
+    </style>
+  </head>
+  <body>
+    <aside id="kinds" aria-label="Events to show"></aside>
+    <main>
+      <header>
+        <input id="search" type="search" placeholder="Filter by app, window or event" aria-label="Filter by app, window or event" />
+        <button id="pause">Pause</button>
+        <button id="clear">Clear</button>
+      </header>
+      <p id="stopped" role="alert" hidden></p>
+      <div id="scroll">
+        <table>
+          <colgroup><col style="width: 118px" /><col style="width: 26%" /><col /><col style="width: 28%" /><col style="width: 70px" /></colgroup>
+          <thead><tr><th>Time</th><th>Event</th><th>App</th><th>Where</th><th>ID</th></tr></thead>
+          <tbody id="log"></tbody>
+        </table>
+        <p id="empty"></p>
+      </div>
+    </main>
+    <script src="renderer.js"></script>
+  </body>
+</html>
