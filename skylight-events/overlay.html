@@ -5,46 +5,89 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'" />
     <title>Option+Tab</title>
     <style>
+      /* Designed at 1440 x 900 in Paper. switcher.js zooms it to fit the display. */
       :root {
         color-scheme: light dark;
-        --sky: light-dark(#cbe1f1f5, #1c3049f5);
-        --page: light-dark(#f8fbfd, #121e2e);
-        --ink: light-dark(#14263a, #e2ecf5);
-        --quiet: light-dark(#4d6479, #93a9bf);
-        --pick: light-dark(#1763a6, #7dbdf5);
+        --pill: light-dark(#f3f7fbc7, #2b344cd9);
+        --pill-edge: light-dark(#ffffff99, #ffffff1f);
+        --hover: light-dark(#e0e7eb, #46536f);
+        --tile: light-dark(#ffffffa6, #46536f99);
+        --blank: light-dark(#f3f7fb, #3a4663);
+        --ink: light-dark(#01060e, #f1f0ec);
+        --quiet: light-dark(#2e4153, #d3dbe5);
+        --idle: light-dark(#8fa3b7, #8794ad);
+        --accent: light-dark(#155ed3, #5c97ff);
+        --shade: light-dark(#2e41533d, #00000080);
+        --move: .26s cubic-bezier(.2, .8, .2, 1); /* switcher.js waits for this: LAND */
       }
       * { box-sizing: border-box; }
-      body { margin: 0; height: 100vh; display: grid; place-items: center; overflow: hidden; color: var(--ink); font: 13px/1.4 system-ui, sans-serif; }
-      #panel { width: max-content; min-width: min(760px, 94vw); max-width: 94vw; border-radius: 22px; overflow: hidden; background: var(--sky); box-shadow: 0 18px 60px #0006; }
+      body { margin: 0; height: 100vh; overflow: hidden; color: var(--ink); font: 14px/20px system-ui, sans-serif; cursor: default; user-select: none; -webkit-font-smoothing: antialiased; }
+      p { margin: 0; }
+      img { display: block; -webkit-user-drag: none; }
+      #switcher { position: relative; height: 100%; }
 
-      #apps { display: flex; justify-content: center; padding: 18px 20px 0; }
-      .app { flex: 0 1 80px; min-width: 0; padding: 6px; border-radius: 16px; }
-      .app img { display: block; width: 100%; }
-      .app.bare img { opacity: .45; }
-      .app.picked { background: var(--page); }
-      #name { margin: 4px 0 14px; text-align: center; font-size: 15px; font-weight: 600; }
+      #row { position: absolute; top: 104px; left: 50%; translate: -50%; display: flex; gap: 8px; width: max-content; max-width: calc(100vw - 48px); }
+      .pill { display: flex; gap: 8px; min-width: 0; padding: 12px; border-radius: 32px; background: var(--pill); box-shadow: inset 0 1px 0 var(--pill-edge), 0 12px 32px light-dark(#2e415324, #00000059); }
+      #spaces { flex: none; }
+      .tile { position: relative; flex: 0 1 auto; width: 72px; min-width: 0; height: 72px; display: grid; place-items: center; border-radius: 20px; }
+      .tile:hover { background: var(--hover); }
+      .tile > img { width: 100%; max-width: 60px; transition: max-width var(--move); }
+      .tile.picked > img { max-width: 72px; }
+      .tile.bare > img { opacity: .45; }
+      /* Blue marks what the arrow keys move: the row, or the windows below it. */
+      .tile.picked::after { content: ''; position: absolute; bottom: 4px; width: 16px; height: 4px; border-radius: 2px; background: var(--accent); }
+      .among-windows .tile.picked::after { background: var(--idle); }
 
-      /* The same height for every app, so the panel stays still as you move along the row. */
-      #windows { display: flex; gap: 18px; height: 252px; padding: 20px; overflow: hidden; background: var(--page); }
-      .window { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0; max-width: 320px; }
-      .window:first-child { margin-left: auto; }
-      .window:last-child { margin-right: auto; }
-      .picture { display: grid; place-items: center; height: 184px; border-radius: 10px; outline: 1px solid color-mix(in srgb, var(--quiet) 35%, transparent); overflow: hidden; }
-      .picture .shot { display: block; max-width: 320px; height: 184px; object-fit: cover; object-position: top; }
-      .picture .icon { width: 72px; margin: 0 100px; }
-      .window figcaption { width: 0; min-width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); }
-      /* Faint on the app row: this is the window you get by letting go. Solid once you are among the windows. */
-      .window.next .picture { outline: 2px solid color-mix(in srgb, var(--pick) 55%, transparent); outline-offset: 2px; }
-      .window.picked .picture { outline: 4px solid var(--pick); outline-offset: 2px; }
-      .window.picked figcaption { color: var(--ink); font-weight: 600; }
-      #none { margin: auto; color: var(--quiet); }
+      .space { flex: none; background: var(--tile); grid-template-columns: 28px 28px; place-content: center; gap: 2px 4px; }
+      .space > img, .space.picked > img { width: 28px; max-width: none; }
+      .space.one { grid-template-columns: 40px; }
+      .space.one > img { width: 40px; }
+      .more { display: flex; justify-content: center; gap: 3px; }
+      .more i { width: 4px; height: 4px; border-radius: 2px; background: var(--quiet); }
+      #new { flex: none; border: 2px dashed var(--ink); }
+      .dragging #new { border-color: var(--accent); color: var(--accent); }
+      .tile.over, .pill.over { background: color-mix(in srgb, var(--accent) 16%, var(--pill)); box-shadow: 0 0 0 3px var(--accent); }
+
+      #note { position: absolute; top: 216px; left: 0; right: 0; text-align: center; color: var(--quiet); }
+
+      #stage { position: absolute; top: 260px; left: 50%; }
+      .window { position: absolute; top: 220px; z-index: var(--z); opacity: var(--o); }
+      .window, .picture, .window p { transition: transform var(--move), opacity var(--move), top var(--move); }
+      .picture { position: absolute; left: calc(var(--w) / -2); top: calc(var(--h) / -2); width: var(--w); height: var(--h); display: grid; place-items: center; border-radius: 14px; overflow: hidden; background: var(--blank); box-shadow: 0 0 0 1px light-dark(#2e415326, #ffffff1f), 0 28px 64px var(--shade);
+        transform: translate(var(--x), var(--y)) scale(var(--k)) perspective(2088px) rotateY(var(--tilt)); }
+      .picture .shot { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+      .picture .icon { width: min(186px, 60%); }
+      .window p { position: absolute; top: calc(var(--h) / 2 * var(--k) * 1.1 + 20px); left: -126px; width: 252px; text-align: center; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transform: translateX(var(--x)); }
+      .window.front p { top: calc(var(--h) / 2 + 20px); left: -340px; width: 680px; color: var(--ink); font-size: 20px; line-height: 26px; font-weight: 600; }
+      .window.behind p { opacity: 0; }
+      .among-windows .window.front .picture { box-shadow: 0 0 0 5px var(--accent), 0 28px 64px var(--shade); }
+      .window.lifted .picture { opacity: .35; }
+      .window.leaving { pointer-events: none; }
+      /* Letting go: everything fades but the windows on their way to their real place. */
+      #row, #note, #none { transition: opacity var(--move); }
+      .landing :is(#row, #note, #none, .window p) { opacity: 0; }
+      #none { position: absolute; top: 190px; left: -340px; width: 680px; text-align: center; font-size: 16px; line-height: 24px; color: var(--quiet); }
+      #none strong { display: block; margin-bottom: 6px; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--ink); }
+
+      #ghost { position: fixed; left: 0; top: 0; z-index: 9; pointer-events: none; }
+      #ghost .picture { transition: transform .12s; transform: scale(.3); }
+      #ghost.small .picture { transform: scale(.12); }
+
+      @media (prefers-reduced-motion: reduce) { :root { --move: 0s; } #ghost .picture { transition: none; } }
     </style>
   </head>
   <body>
-    <div id="panel" hidden>
-      <div id="apps"></div>
-      <p id="name"></p>
-      <div id="windows"></div>
+    <div id="switcher" hidden>
+      <div id="row">
+        <div id="apps" class="pill"></div>
+        <div id="spaces" class="pill">
+          <div id="new" class="tile" data-to="new" aria-label="New Space">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M11,13H5V11h6V5h2v6h6v2H13v6H11V13Z" /></svg>
+          </div>
+        </div>
+      </div>
+      <p id="note" role="status"></p>
+      <div id="stage"></div>
     </div>
     <script src="overlay.js"></script>
   </body>

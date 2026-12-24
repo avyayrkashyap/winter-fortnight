@@ -1,7 +1,9 @@
-// Option+Tab: a row of apps, and under it the windows of the selected app.
-const { BrowserWindow, globalShortcut, screen } = require('electron')
+// Option+Tab: a row of apps and Spaces, and under it the windows of the selected one.
+// A Space is a group of windows the person dragged together. They always appear together.
+const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
+const fs = require('node:fs')
 const path = require('node:path')
 
 // The overlay never takes keyboard focus. Instead these keys are claimed system-wide, and only while it is open.
@@ -10,40 +12,69 @@ const QUICK_TAP = 120 // ms. Released sooner than this, it switches without show
 // SkyLight events after which another window may be the focused one:
 // closed, reordered, on screen, off screen, created, destroyed, Space switched, app switched
 const REFOCUS = [804, 808, 815, 816, 1325, 1326, 1401, 1508]
+const LAND = 260 // ms for windows to glide from the overlay to their real place, as in overlay.html
 const SETTLE = 700 // ms for Stage Manager to finish moving windows before they are photographed
 
-// Pure: takes { apps, app, win, zone } and a key, returns the new selection.
+// Pure: takes { row, at, win, zone } and a key, returns the new selection.
 function move(s, key) {
   const step = (i, by, n) => (i + by + n) % n
-  const windows = s.apps[s.app].windows.length
-  const toApp = by => ({ ...s, zone: 'apps', win: 0, app: step(s.app, by, s.apps.length) })
-  if (key === 'tab') return toApp(1)
-  if (key === 'back') return toApp(-1)
+  const windows = s.row[s.at].windows.length
+  const along = by => ({ ...s, zone: 'row', win: 0, at: step(s.at, by, s.row.length) })
+  if (key === 'tab') return along(1)
+  if (key === 'back') return along(-1)
   if (key === 'down') return windows ? { ...s, zone: 'windows' } : s
-  if (key === 'up') return { ...s, zone: 'apps', win: 0 }
+  if (key === 'up') return { ...s, zone: 'row', win: 0 }
   const by = key === 'right' ? 1 : -1
-  return s.zone === 'apps' ? toApp(by) : { ...s, win: step(s.win, by, windows) }
+  return s.zone === 'row' ? along(by) : { ...s, win: step(s.win, by, windows) }
+}
+
+// Pure: puts a window in the Space at index `to` (spaces.length makes a new one), or in none if `to` is null.
+// A window is in one Space at most, and a Space with no windows left is gone.
+function put(spaces, { id, pid }, to) {
+  const next = spaces.map(s => s.filter(w => w.id !== id))
+  if (to !== null) next[to] = [...(next[to] ?? []), { id, pid }]
+  return next.filter(s => s.length)
+}
+
+const latestFirst = (x, y) => (y.used ?? 0) - (x.used ?? 0)
+
+// Pure: the apps, then each Space that still has an open window.
+function rowOf(apps, spaces) {
+  const open = new Map(apps.flatMap(a => a.windows).map(w => [w.id, w]))
+  return apps.concat(spaces.map((members, space) => {
+    const found = members.filter(m => open.get(m.id)?.pid === m.pid)
+    return { space, pids: [...new Set(found.map(m => m.pid))], windows: found.map(m => open.get(m.id)).sort(latestFirst) }
+  }).filter(s => s.windows.length))
 }
 
 async function startSwitcher({ onProblem }) {
   const overlay = new BrowserWindow({
-    type: 'panel', show: false, frame: false, transparent: true, hasShadow: false, focusable: false,
+    type: 'panel', show: false, frame: false, transparent: true, hasShadow: false, roundedCorners: false, focusable: false,
     resizable: false, skipTaskbar: true, hiddenInMissionControl: true, enableLargerThanScreen: true,
+    vibrancy: 'fullscreen-ui', visualEffectState: 'active', // macOS blurs the desktop behind the overlay
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
   })
   overlay.setAlwaysOnTop(true, 'screen-saver')
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
-  overlay.setIgnoreMouseEvents(true)
   await overlay.loadFile(path.join(__dirname, 'overlay.html'))
   const draw = (channel, value) => { if (!overlay.isDestroyed()) overlay.webContents.send(channel, value) }
 
   let state = null // the selection while open
   let queued = null // keys pressed before the app list arrived; null when closed
-  let showTimer, settleTimer, stageTimer, backdropId
+  let dragging = false, letGo = false // letting go of Option during a drag waits for the drop
+  let showTimer, settleTimer, stageTimer, landTimer, backdropId
+  let apps = [] // from the latest list
   const lastUsed = new Map() // window id -> when it was last seen in front
+
+  // Window ids last until the window closes, so Spaces survive a restart of this app but not of the Mac.
+  // ponytail: ids of closed windows are never cleaned out; they match nothing and take a few bytes each.
+  const spacesFile = path.join(app.getPath('userData'), 'spaces.json')
+  let spaces = []
+  try { spaces = JSON.parse(fs.readFileSync(spacesFile, 'utf8')) } catch {}
 
   const helper = spawn(path.join(__dirname, 'windows'))
   const ask = command => { if (helper.stdin.writable) helper.stdin.write(command + '\n') }
+  const askGroups = () => ask(['groups', ...spaces.map(s => s.map(w => w.id).join(','))].join(' '))
   let problem = ''
   helper.stderr.on('data', text => { problem += text })
   helper.stdin.on('error', () => {})
@@ -54,13 +85,18 @@ async function startSwitcher({ onProblem }) {
     onProblem(`Option+Tab stopped working. ${problem.trim()} Restart the app to try again.`)
   })
 
+  function select(next) {
+    state = next
+    draw('select', state)
+  }
+
   function press(key) {
     if (state) {
-      state = move(state, key)
-      draw('select', state)
+      select(move(state, key))
     } else if (queued) {
       queued.push(key)
     } else {
+      hide() // it may still be on its way out
       queued = [key]
       for (const [shortcut, name] of Object.entries(OPEN_KEYS)) {
         globalShortcut.register(shortcut, () => name === 'escape' ? close() : press(name))
@@ -74,26 +110,54 @@ async function startSwitcher({ onProblem }) {
 
   function show() {
     if (!state) { if (queued) showTimer = setTimeout(show, 10); return }
-    overlay.setBounds(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds)
+    const { bounds } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    overlay.setBounds(bounds)
+    overlay.webContents.setZoomFactor(Math.min(bounds.width / 1440, bounds.height / 900)) // the size it was designed at
+    overlay.setIgnoreMouseEvents(false)
     overlay.showInactive()
+    ask(`mouse ${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`)
+  }
+
+  function finish() {
+    clearTimeout(showTimer)
+    for (const shortcut of Object.keys(OPEN_KEYS)) globalShortcut.unregister(shortcut)
+    ask('mouse')
+    state = queued = null
+    dragging = letGo = false
+  }
+
+  function hide() {
+    clearTimeout(landTimer)
+    draw('select', null)
+    if (overlay.isDestroyed()) return
+    overlay.hide()
+    overlay.setOpacity(1)
   }
 
   function close() {
-    clearTimeout(showTimer)
-    for (const shortcut of Object.keys(OPEN_KEYS)) globalShortcut.unregister(shortcut)
-    if (!overlay.isDestroyed()) overlay.hide()
-    draw('select', null)
-    state = queued = null
+    finish()
+    hide()
   }
 
-  function onList(apps) {
+  // Once the pictures cover the real windows, fading the overlay only takes away the blur.
+  function fade(opacity) {
+    if (opacity <= 0 || overlay.isDestroyed()) return hide()
+    overlay.setOpacity(opacity)
+    landTimer = setTimeout(fade, 16, opacity - .2)
+  }
+
+  function onList(list) {
+    apps = list
     const front = apps[0]?.windows.find(w => w.onScreen)
     if (front) lastUsed.set(front.id, Date.now())
-    for (const a of apps) a.windows.sort((x, y) => (lastUsed.get(y.id) ?? 0) - (lastUsed.get(x.id) ?? 0))
     draw('apps', apps)
+    for (const a of apps) {
+      delete a.icon // the overlay has it now
+      for (const w of a.windows) Object.assign(w, { pid: a.pid, app: a.name, used: lastUsed.get(w.id) })
+      a.windows.sort(latestFirst)
+    }
     if (queued && !state && apps.length) {
-      state = queued.reduce(move, { apps, app: 0, win: 0, zone: 'apps' })
-      draw('select', state)
+      select(queued.reduce(move, { row: rowOf(apps, spaces), at: 0, win: 0, zone: 'row' }))
     }
     // Parked windows can only be photographed tiny or not at all, so they keep the picture from when they were on stage.
     const visible = apps.flatMap(a => a.windows).filter(w => !w.parked && (state || w.onScreen))
@@ -107,25 +171,64 @@ async function startSwitcher({ onProblem }) {
     stageTimer = setTimeout(() => { stageTimer = null; ask('stage') }, 150)
   }
 
+  // Clicks reach the overlay by way of the helper, because a real one would bring this app to the front.
+  function onMouse({ mouse: type, x, y }) {
+    if (!state || overlay.isDestroyed()) return
+    const { x: left, y: top } = overlay.getBounds()
+    overlay.webContents.sendInputEvent({ type, x: Math.round(x - left), y: Math.round(y - top), button: 'left', clickCount: 1 })
+  }
+
   function onReleased() {
     if (!state) return
-    const app = state.apps[state.app]
-    const win = app.windows[state.win]
-    close()
-    ask(`focus ${app.pid} ${win?.id ?? 0}`)
+    if (dragging) { letGo = true; return }
+    const entry = state.row[state.at]
+    const win = entry.windows[state.win]
+    finish()
+    ask(`focus ${win?.pid ?? entry.pid} ${win?.id ?? 0}`)
+    // The switch has happened underneath. A full screen or parked window has no place here to glide to.
+    if (!win || win.fullscreen || win.parked || !overlay.isVisible()) return hide()
+    overlay.setIgnoreMouseEvents(true)
+    const together = spaces.find(s => s.some(w => w.id === win.id)) ?? [win]
+    draw('land', { ids: together.map(w => w.id), bounds: overlay.getBounds() })
+    landTimer = setTimeout(fade, LAND, .8)
   }
+
+  ipcMain.on('pick', (_, { at, win }) => {
+    if (state) select({ ...state, at, win: win ?? 0, zone: win === undefined ? 'row' : 'windows' })
+  })
+  ipcMain.on('drag', (_, on) => {
+    dragging = on
+    if (!on && letGo) { letGo = false; onReleased() }
+  })
+  ipcMain.on('drop', (_, { id, to }) => {
+    const win = apps.flatMap(a => a.windows).find(w => w.id === id)
+    if (!state || !win || (to !== null && win.fullscreen)) return
+    spaces = put(spaces, win, to === 'new' ? spaces.length : to)
+    fs.writeFile(spacesFile, JSON.stringify(spaces), err => { if (err) onProblem(`Couldn't save your Spaces. ${err.message}`) })
+    askGroups()
+    stage()
+    // Stay on the same app or Space, which may have moved along the row.
+    const before = state.row[state.at]
+    const row = rowOf(apps, spaces)
+    const same = row.findIndex(e => before.pid ? e.pid === before.pid
+      : e.pids && e.windows.some(w => w.id !== id && before.windows.some(b => b.id === w.id)))
+    const at = same < 0 ? Math.min(state.at, row.length - 1) : same
+    select({ ...state, row, at, win: Math.min(state.win, Math.max(0, row[at].windows.length - 1)) })
+  })
 
   createInterface({ input: helper.stdout }).on('line', line => {
     const m = JSON.parse(line)
     if (m.list) onList(m.list)
     else if (m.shot) draw('shot', m)
+    else if (m.mouse) onMouse(m)
     else if (m.released) onReleased()
     else {
       const missing = [!m.accessibility && 'Accessibility', !m.screenRecording && 'Screen Recording'].filter(Boolean)
       if (missing.length) onProblem(`Option+Tab needs ${missing.join(' and ')} access. Allow the app you started this from, such as Terminal, in System Settings > Privacy & Security. Then restart.`)
       backdropId = m.backdrop
-      stage()
+      askGroups()
       ask('list') // the first list is slow, so get it done before the first Option+Tab
+      stage()
     }
   })
 
@@ -135,9 +238,9 @@ async function startSwitcher({ onProblem }) {
   const overlayId = Number(overlay.getMediaSourceId().split(':')[1])
   return {
     isOurs: windowId => windowId === overlayId || windowId === backdropId,
-    // SkyLight events say when a window may have come on stage: created, on screen, Space or app switched.
     onEvent(e) {
       if (REFOCUS.includes(e.id)) stage()
+      // These say when a window may have come on stage: created, on screen, Space or app switched.
       if (![1325, 815, 1401, 1508].includes(e.id)) return
       clearTimeout(settleTimer)
       settleTimer = setTimeout(() => { if (!queued) ask('list') }, SETTLE)
@@ -146,4 +249,4 @@ async function startSwitcher({ onProblem }) {
   }
 }
 
-module.exports = { startSwitcher, move }
+module.exports = { startSwitcher, move, put, rowOf }

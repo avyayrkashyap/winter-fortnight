@@ -1,9 +1,11 @@
 // Lists, focuses and photographs other apps' windows for the Option+Tab switcher.
 // Reads one command per line on stdin and answers with one JSON object per line on stdout:
-//   list                  {"list":[{pid,name,icon?,windows:[{id,title,parked}]}]}  most recent app first
+//   list                  {"list":[{pid,name,icon?,windows:[{id,title,x,y,width,height,...}]}]}  most recent app first
 //   focus <pid> <window>  brings the window forward; window 0 just activates the app
 //   shoot <window>...     {"shot":id,"image":"data:..."} for each window that can be photographed
 //   release               {"released":true} once Option is no longer held
+//   mouse <x y w h>       sends clicks in that area here as {"mouse":type,x,y}; without an area, stops (see "Mouse")
+//   groups 1,2,3 4,5      the windows in each Space, which always appear together
 //   stage                 with Stage Manager off, covers everything behind the focused window (see "Backdrop")
 // Needs Accessibility (list, focus) and Screen Recording (titles, shoot).
 #import <Cocoa/Cocoa.h>
@@ -165,9 +167,13 @@ static void list(void) {
             CGRect bounds;
             CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &bounds);
             // Stage Manager shrinks the windows it parks at the side; Accessibility still knows their real size.
-            BOOL parked = elements[wid] && bounds.size.width < real_size(elements[wid]).width * 0.7;
-            [windows addObject:@{ @"id": wid, @"title": w[(id)kCGWindowName] ?: @"", @"parked": @(parked),
-                @"onScreen": w[(id)kCGWindowIsOnscreen] ?: @NO }];
+            CGSize real = elements[wid] ? real_size(elements[wid]) : CGSizeZero;
+            BOOL parked = bounds.size.width < real.width * 0.7;
+            if (!real.width) real = bounds.size;
+            NSArray *spaces = CFBridgingRelease(SLSCopySpacesForWindows(cid, 7, (__bridge CFArrayRef)@[wid]));
+            BOOL full = spaces.count && SLSSpaceGetType(cid, [spaces[0] unsignedLongLongValue]) == 4;
+            [windows addObject:@{ @"id": wid, @"title": w[(id)kCGWindowName] ?: @"", @"parked": @(parked), @"fullscreen": @(full),
+                @"x": @(bounds.origin.x), @"y": @(bounds.origin.y), @"width": @(real.width), @"height": @(real.height), @"onScreen": w[(id)kCGWindowIsOnscreen] ?: @NO }];
         }
         NSMutableDictionary *entry = [@{ @"pid": @(pid), @"name": app.localizedName ?: @"", @"windows": windows } mutableCopy];
         if (![iconsSent containsObject:@(pid)] && (entry[@"icon"] = icon(app))) [iconsSent addObject:@(pid)];
@@ -177,14 +183,17 @@ static void list(void) {
 }
 
 // Backdrop: Stage Manager's one-window-at-a-time view, for when Stage Manager is off.
-// A picture of the wallpaper sits directly behind the focused window and covers every other window.
+// A picture of the wallpaper sits directly behind the focused window, or behind its whole Space, and covers every other window.
 // Nothing is moved, hidden or minimised, so when this process ends the desktop is as it was.
 
 @interface Backdrop : NSPanel
 @end
 
 static Backdrop *backdrop;
-static uint32_t staged;         // the window the backdrop is behind
+static uint32_t staged;         // the focused window the backdrop was placed for
+static uint32_t gathered;       // the focused window whose Space was last brought together
+static int tries;
+static NSArray<NSArray<NSNumber *> *> *groups;
 static BOOL revealed;           // the person clicked the backdrop to see everything again
 
 @implementation Backdrop
@@ -228,27 +237,53 @@ static void show_wallpaper(NSArray *onScreen, CGRect display) {
     }
 }
 
+static NSArray<NSNumber *> *together(uint32_t wid) {
+    for (NSArray *g in groups) if ([g containsObject:@(wid)]) return g;
+    return @[@(wid)];
+}
+
+static void raise_window(NSNumber *wid) {
+    if (elements[wid]) AXUIElementPerformAction((__bridge AXUIElementRef)elements[wid], kAXRaiseAction);
+}
+
 static void put_backdrop_behind(uint32_t wid) {
     int cid = SLSMainConnectionID();
     if (stage_manager_on()) { [backdrop orderOut:nil]; staged = 0; return; }
     NSArray *spaces = CFBridgingRelease(SLSCopySpacesForWindows(cid, 7, (__bridge CFArrayRef)@[@(wid)]));
     if (!spaces.count || SLSSpaceGetType(cid, [spaces[0] unsignedLongLongValue]) == 4) return;     // fullscreen already
 
-    // Front to back. Look for the window, then for anything showing between it and the backdrop.
+    // Front to back: find the Space's windows, and any other window showing among them or above the backdrop.
     NSArray *onScreen = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    NSArray<NSNumber *> *members = together(wid);
+    NSMutableSet *showing = [NSMutableSet set];
     NSDictionary *window = nil;
-    BOOL inPlace = NO, gap = NO;
+    NSNumber *lowest = nil;
+    BOOL inPlace = NO, others = NO, scattered = NO;
     for (NSDictionary *w in onScreen) {
-        uint32_t id = [w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
-        if (id == wid) window = w;
-        else if (id == backdrop.windowNumber) inPlace = window && !gap;
-        else if (window && [w[(__bridge NSString *)kCGWindowLayer] intValue] == 0
-                 && [w[(__bridge NSString *)kCGWindowAlpha] doubleValue] > 0) gap = YES;
+        NSNumber *id = w[(__bridge NSString *)kCGWindowNumber];
+        if (id.unsignedIntValue == wid) window = w;
+        if (id.integerValue == backdrop.windowNumber) { inPlace = lowest && !others; continue; }
+        if ([w[(__bridge NSString *)kCGWindowLayer] intValue] || [w[(__bridge NSString *)kCGWindowAlpha] doubleValue] == 0) continue;
+        if (![members containsObject:id]) { others = others || lowest; continue; }
+        scattered = scattered || others;
+        inPlace = NO;       // until the backdrop turns up below this one
+        lowest = id;
+        [showing addObject:id];
     }
     // Not on screen yet: a later event will catch it. Not a normal window: a menu bar pop-up, or the Finder desktop.
     if (!window || [window[(id)kCGWindowLayer] intValue]) return;
     staged = wid;
     revealed = NO;
+
+    // Raising a window of an app that isn't in front lifts it to just behind the front app and leaves focus alone.
+    // It can take a second try, when the front app was still changing. After three, don't fight whatever is in between.
+    if (gathered != wid) tries = 0;
+    if (scattered && tries++ < 3) {
+        for (NSNumber *m in members.reverseObjectEnumerator) if (m.unsignedIntValue != wid && [showing containsObject:m]) raise_window(m);
+        raise_window(@(wid));
+        for (NSNumber *m in members) if (m.unsignedIntValue != wid && [showing containsObject:m]) lowest = m;
+    }
+    gathered = wid;
 
     CGRect bounds;
     CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds);
@@ -262,7 +297,7 @@ static void put_backdrop_behind(uint32_t wid) {
 
     [backdrop setFrame:f display:NO];
     show_wallpaper(onScreen, CGRectMake(f.origin.x, primaryHeight - NSMaxY(f), f.size.width, f.size.height));
-    [backdrop orderWindow:NSWindowBelow relativeTo:wid];
+    [backdrop orderWindow:NSWindowBelow relativeTo:lowest.integerValue];
 }
 
 static void stage(void) {
@@ -278,8 +313,9 @@ static void stage(void) {
     if (!window || _AXUIElementGetWindow((__bridge AXUIElementRef)window, &wid) || !wid) return;
     if (revealed && wid == staged) return;
     // A dialog leaves the backdrop alone, so the window it belongs to stays visible.
-    if (![attribute(window, NSAccessibilitySubroleAttribute) isEqual:NSAccessibilityStandardWindowSubrole]
-        && staged && !SLSGetWindowOwner(SLSMainConnectionID(), staged, &stagedOwner) && stagedOwner == owner) return;
+    if (![attribute(window, NSAccessibilitySubroleAttribute) isEqual:NSAccessibilityStandardWindowSubrole])
+        for (NSNumber *m in together(staged))
+            if (!SLSGetWindowOwner(SLSMainConnectionID(), m.unsignedIntValue, &stagedOwner) && stagedOwner == owner) return;
     put_backdrop_behind(wid);
 }
 
@@ -289,6 +325,13 @@ static void focus(pid_t pid, uint32_t wid) {
     NSRunningApplication *app = nil;
     for (NSRunningApplication *a in apps) if (a.processIdentifier == pid) app = a;
     if (app.hidden) [app unhide];
+    gathered = 0;
+    for (NSNumber *m in together(wid)) {        // bring back any of its Space that is hidden or minimised
+        pid_t p;
+        if (!elements[m] || AXUIElementGetPid((__bridge AXUIElementRef)elements[m], &p)) continue;
+        for (NSRunningApplication *a in apps) if (a.processIdentifier == p && a.hidden) [a unhide];
+        AXUIElementSetAttributeValue((__bridge AXUIElementRef)elements[m], kAXMinimizedAttribute, kCFBooleanFalse);
+    }
     int cid = SLSMainConnectionID(), owner;
     ProcessSerialNumber psn;
     if (!wid || SLSGetWindowOwner(cid, wid, &owner) || SLSGetConnectionPSN(owner, &psn)) {
@@ -297,7 +340,6 @@ static void focus(pid_t pid, uint32_t wid) {
     }
 
     AXUIElementRef e = (__bridge AXUIElementRef)elements[@(wid)];
-    if (e) AXUIElementSetAttributeValue(e, kAXMinimizedAttribute, kCFBooleanFalse);
     _SLPSSetFrontProcessWithOptions(&psn, wid, 0x200);      // 0x200: the person asked for this
     // A synthetic click-down and click-up record makes this window, not just its app, the key one.
     uint8_t record[0xf8] = {0};
@@ -323,7 +365,7 @@ static void shoot(uint32_t wid) {
         CGImageRef full = (__bridge CGImageRef)images[0];
         // Skip a window caught while Stage Manager is shrinking it, to keep the last good picture.
         if (element && CGImageGetWidth(full) < real_size(element).width * scale * 0.9) return;
-        CGImageRef small = scaled(full, 640, 440);
+        CGImageRef small = scaled(full, 1620, 1050);     // the switcher shows it at up to 680 x 440, on a Retina display
         answer(@{ @"shot": @(wid), @"image": data_url(small, NSBitmapImageFileTypeJPEG) });
         CGImageRelease(small);
     } });
@@ -335,11 +377,62 @@ static void wait_for_release(void) {
     else answer(@{ @"released": @YES });
 }
 
+// Mouse: a real click on the overlay makes macOS switch to our app and, because Option is held, hide the app before it.
+// So while the overlay is open its clicks are caught here and passed on as messages. macOS drops the tap if we exit.
+static CFMachPortRef tap;
+static CGRect area;             // empty when the overlay is closed
+static BOOL held;
+
+static CGEventRef on_mouse(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *context) {
+    if (CGRectIsEmpty(area)) return e;
+    if (type == kCGEventTapDisabledByTimeout) { CGEventTapEnable(tap, true); return e; }
+    CGPoint p = CGEventGetLocation(e);
+    if (type == kCGEventLeftMouseDown) held = CGRectContainsPoint(area, p);
+    if (type != kCGEventMouseMoved && !held) return e;
+    if (type == kCGEventLeftMouseUp) held = NO;
+    @autoreleasepool {
+        answer(@{ @"mouse": type == kCGEventLeftMouseDown ? @"mouseDown" : type == kCGEventLeftMouseUp ? @"mouseUp" : @"mouseMove",
+            @"x": @(p.x), @"y": @(p.y) });
+    }
+    return type == kCGEventMouseMoved ? e : NULL;
+}
+
+static void watch_mouse(CGRect overlay) {
+    area = overlay;
+    held = NO;
+    if (!tap && !CGRectIsEmpty(area)) {
+        tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+            CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp)
+            | CGEventMaskBit(kCGEventLeftMouseDragged) | CGEventMaskBit(kCGEventMouseMoved), on_mouse, NULL);
+        if (!tap) return;
+        // Its own thread, so the pointer never waits for the main one.
+        [NSThread detachNewThreadWithBlock:^{
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(NULL, tap, 0), kCFRunLoopCommonModes);
+            CFRunLoopRun();
+        }];
+    }
+    if (tap) CGEventTapEnable(tap, !CGRectIsEmpty(area));
+}
+
+static void set_groups(NSArray<NSString *> *words) {
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSString *word in words) {
+        NSMutableArray *g = [NSMutableArray array];
+        for (NSString *id in [word componentsSeparatedByString:@","]) if (id.intValue) [g addObject:@(id.intValue)];
+        if (g.count) [all addObject:g];
+    }
+    groups = all;
+    gathered = 0;
+}
+
 static void run(NSString *line) {
     NSArray<NSString *> *w = [line componentsSeparatedByString:@" "];
     if ([w[0] isEqual:@"list"]) list();
     else if ([w[0] isEqual:@"release"]) wait_for_release();
     else if ([w[0] isEqual:@"stage"]) stage();
+    else if ([w[0] isEqual:@"mouse"]) watch_mouse(w.count == 5
+        ? CGRectMake(w[1].doubleValue, w[2].doubleValue, w[3].doubleValue, w[4].doubleValue) : CGRectZero);
+    else if ([w[0] isEqual:@"groups"]) set_groups([w subarrayWithRange:NSMakeRange(1, w.count - 1)]);
     else if ([w[0] isEqual:@"focus"] && w.count == 3) focus(w[1].intValue, w[2].intValue);
     else if ([w[0] isEqual:@"shoot"]) for (NSUInteger i = 1; i < w.count; i++) shoot(w[i].intValue);
 }
@@ -364,6 +457,7 @@ int main(void) {
     fullscreen = [NSMutableSet set];
     searched = [NSMutableSet set];
     iconsSent = [NSMutableSet set];
+    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)CFBridgingRelease(AXUIElementCreateSystemWide()), 0.5);   // for every app
     // Both calls show the system prompt the first time, and do nothing once access is granted.
     BOOL ax = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{ (__bridge id)kAXTrustedCheckOptionPrompt: @YES });
     BOOL screen = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess();

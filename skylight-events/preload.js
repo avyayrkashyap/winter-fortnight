@@ -8,4 +8,8 @@ contextBridge.exposeInMainWorld('skylight', {
   onApps: on('apps'),
   onSelect: on('select'),
   onShot: on('shot'),
+  onLand: on('land'),
+  pick: (at, win) => ipcRenderer.send('pick', { at, win }),
+  drag: on => ipcRenderer.send('drag', on),
+  drop: (id, to) => ipcRenderer.send('drop', { id, to }), // to: a Space's number, 'new', or null for no Space
 })
