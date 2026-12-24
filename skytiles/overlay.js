@@ -174,7 +174,7 @@ function startDrag(node, win) {
   ghost.style.cssText = node.style.cssText
   document.body.append(ghost)
   drag = { win, ghost, target: null }
-  window.skylight.drag(true)
+  window.skytiles.drag(true)
   $('note').textContent = win.fullscreen ? `${win.title || win.app} is full screen, so it can't join a Space. Take it out of full screen first.`
     : selection.row[selection.at].pids ? 'Drop it on your apps to take it out of this Space.' : ''
   render()
@@ -208,38 +208,38 @@ addEventListener('pointerup', e => {
   pressed = null
   if (drag) {
     const target = targetAt(e.clientX, e.clientY)
-    if (target) window.skylight.drop(drag.win.id, target.dataset.to === 'new' ? 'new' : target.dataset.to ? Number(target.dataset.to) : null)
+    if (target) window.skytiles.drop(drag.win.id, target.dataset.to === 'new' ? 'new' : target.dataset.to ? Number(target.dataset.to) : null)
     endDrag()
-    window.skylight.drag(false)
+    window.skytiles.drag(false)
     render()
   } else if (wasPressed && selection) {
     const tile = e.target.closest('.tile')
     const layout = e.target.closest('.layout')
     const current = selection.row[selection.at]
     const front = current.pids ? null : current.windows[selection.win] // the plus takes one window, not a whole Space
-    if (e.target.closest('.remove')) window.skylight.drop(wasPressed.win.id, null)
-    else if (layout) window.skylight.arrange(layout.dataset.layout)
-    else if (tile?.id === 'new') { if (front && !front.fullscreen) window.skylight.drop(front.id, 'new') }
-    else if (tile) window.skylight.pick(Number(tile.dataset.at))
-    else if (wasPressed.win && !current.pids) window.skylight.pick(selection.at, Number(wasPressed.node.dataset.win))
+    if (e.target.closest('.remove')) window.skytiles.drop(wasPressed.win.id, null)
+    else if (layout) window.skytiles.arrange(layout.dataset.layout)
+    else if (tile?.id === 'new') { if (front && !front.fullscreen) window.skytiles.drop(front.id, 'new') }
+    else if (tile) window.skytiles.pick(Number(tile.dataset.at))
+    else if (wasPressed.win && !current.pids) window.skytiles.pick(selection.at, Number(wasPressed.node.dataset.win))
   }
 })
 addEventListener('pointercancel', () => {
   pressed = null
   if (!drag) return
   endDrag()
-  window.skylight.drag(false)
+  window.skytiles.drag(false)
   render()
 })
 
-window.skylight.onApps(apps => {
+window.skytiles.onApps(apps => {
   for (const a of apps) if (a.icon) icons.set(a.pid, a.icon)
   const open = new Set(apps.flatMap(a => a.windows.map(w => w.id)))
   for (const id of shots.keys()) if (!open.has(id)) shots.delete(id)
 })
-window.skylight.onSelect(next => { selection = next; render() })
-window.skylight.onShot(({ shot, image }) => { shots.set(shot, image); if (selection && !landing) render() })
-window.skylight.onLand(({ going, bounds }) => {
+window.skytiles.onSelect(next => { selection = next; render() })
+window.skytiles.onShot(({ shot, image }) => { shots.set(shot, image); if (selection && !landing) render() })
+window.skytiles.onLand(({ going, bounds }) => {
   if (!selection) return
   landing = true
   $('switcher').className = 'landing'

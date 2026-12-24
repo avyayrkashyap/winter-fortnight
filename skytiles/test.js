@@ -90,14 +90,18 @@ function checkLayouts() {
 async function checkTutorial() {
   const page = new BrowserWindow({ show: false, webPreferences: { preload: `${__dirname}/preload.js` } })
   await page.loadFile('tutorial.html')
+  await page.webContents.executeJavaScript('window.seen = 0; window.skytiles.onTutorial(() => { seen++ }); 0')
+  let sent = 0
   const at = async (step, state) => {
     page.webContents.send('tutorial', { step, did: [], allowed: false, pictures: false, hideOthers: false, ...state })
+    sent++
     const asked = new Promise(done => ipcMain.once('tutorial', (_, action, value) => done(`${action} ${value}`)))
-    const shown = await page.webContents.executeJavaScript(`{
+    const shown = await page.webContents.executeJavaScript(`(async () => {
+      while (seen < ${sent}) await new Promise(done => setTimeout(done, 5)) // the message can come after this script
       const now = [...document.querySelectorAll('section')].filter(s => !s.hidden), buttons = [...now[0].querySelectorAll('button')]
       ;(buttons.find(b => b.className === 'main') ?? buttons[0]).click()
-      now.map(s => s.id) + ' | ' + buttons.map(b => b.textContent) + ' | ' + document.querySelectorAll('#progress .lit').length
-    }`)
+      return now.map(s => s.id) + ' | ' + buttons.map(b => b.textContent) + ' | ' + document.querySelectorAll('#progress .lit').length
+    })()`)
     return `${shown} | ${await asked}`
   }
   assert.equal(await at(0), 'welcome | Get started | 0 | step 1')

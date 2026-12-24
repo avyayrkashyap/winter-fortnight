@@ -1,7 +1,8 @@
 {
-  "name": "skylight-events",
+  "name": "skytiles",
+  "productName": "SkyTiles",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Option+Tab window switcher with Spaces, built on macOS's private SkyLight framework",
   "main": "main.js",
   "scripts": {
