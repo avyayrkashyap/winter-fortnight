@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'" />
+    <title>Option+Tab</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --sky: light-dark(#cbe1f1f5, #1c3049f5);
+        --page: light-dark(#f8fbfd, #121e2e);
+        --ink: light-dark(#14263a, #e2ecf5);
+        --quiet: light-dark(#4d6479, #93a9bf);
+        --pick: light-dark(#1763a6, #7dbdf5);
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; height: 100vh; display: grid; place-items: center; overflow: hidden; color: var(--ink); font: 13px/1.4 system-ui, sans-serif; }
+      #panel { width: max-content; min-width: min(760px, 94vw); max-width: 94vw; border-radius: 22px; overflow: hidden; background: var(--sky); box-shadow: 0 18px 60px #0006; }
+
+      #apps { display: flex; justify-content: center; padding: 18px 20px 0; }
+      .app { flex: 0 1 80px; min-width: 0; padding: 6px; border-radius: 16px; }
+      .app img { display: block; width: 100%; }
+      .app.bare img { opacity: .45; }
+      .app.picked { background: var(--page); }
+      #name { margin: 4px 0 14px; text-align: center; font-size: 15px; font-weight: 600; }
+
+      /* The same height for every app, so the panel stays still as you move along the row. */
+      #windows { display: flex; gap: 18px; height: 252px; padding: 20px; overflow: hidden; background: var(--page); }
+      .window { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0; max-width: 320px; }
+      .window:first-child { margin-left: auto; }
+      .window:last-child { margin-right: auto; }
+      .picture { display: grid; place-items: center; height: 184px; border-radius: 10px; outline: 1px solid color-mix(in srgb, var(--quiet) 35%, transparent); overflow: hidden; }
+      .picture .shot { display: block; max-width: 320px; height: 184px; object-fit: cover; object-position: top; }
+      .picture .icon { width: 72px; margin: 0 100px; }
+      .window figcaption { width: 0; min-width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); }
+      /* Faint on the app row: this is the window you get by letting go. Solid once you are among the windows. */
+      .window.next .picture { outline: 2px solid color-mix(in srgb, var(--pick) 55%, transparent); outline-offset: 2px; }
+      .window.picked .picture { outline: 4px solid var(--pick); outline-offset: 2px; }
+      .window.picked figcaption { color: var(--ink); font-weight: 600; }
+      #none { margin: auto; color: var(--quiet); }
+    </style>
+  </head>
+  <body>
+    <div id="panel" hidden>
+      <div id="apps"></div>
+      <p id="name"></p>
+      <div id="windows"></div>
+    </div>
+    <script src="overlay.js"></script>
+  </body>
+</html>

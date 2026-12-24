@@ -2,12 +2,12 @@
   "name": "skylight-events",
   "private": true,
   "version": "0.0.1",
-  "description": "Live log of macOS WindowServer events, read through the private SkyLight framework",
+  "description": "Option+Tab window switcher and live log of macOS WindowServer events, built on the private SkyLight framework",
   "main": "main.js",
   "scripts": {
     "prestart": "npm run build",
     "start": "electron .",
-    "build": "clang -Wall -Wno-deprecated-declarations listener.c -framework ApplicationServices -o listener",
+    "build": "clang -Wall -Wno-deprecated-declarations listener.c -framework ApplicationServices -o listener && clang -Wall -Wno-deprecated-declarations -fobjc-arc windows.m -framework Cocoa -o windows",
     "pretest": "npm run build",
     "test": "electron test.js"
   },

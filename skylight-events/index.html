@@ -38,7 +38,8 @@
       button:hover { background: var(--line); }
       :focus-visible { outline: 2px solid var(--window); outline-offset: 1px; }
 
-      #stopped { margin: 0; padding: 10px 14px; background: light-dark(#fde8dc, #4a2a1c); }
+      #problems { padding: 10px 14px; background: light-dark(#fde8dc, #4a2a1c); }
+      #problems p { margin: 0; }
       #scroll { flex: 1; overflow-y: auto; }
       #empty { padding: 28px 14px; max-width: 52ch; color: var(--quiet); }
       table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
@@ -58,7 +59,7 @@
         <button id="pause">Pause</button>
         <button id="clear">Clear</button>
       </header>
-      <p id="stopped" role="alert" hidden></p>
+      <div id="problems" role="alert" hidden></div>
       <div id="scroll">
         <table>
           <colgroup><col style="width: 118px" /><col style="width: 26%" /><col /><col style="width: 28%" /><col style="width: 70px" /></colgroup>

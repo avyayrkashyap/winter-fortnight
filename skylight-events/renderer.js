@@ -98,9 +98,9 @@ window.skylight.onEvent(e => {
   recent = [{ row, time: e.time, times: 1 }, ...recent].slice(0, 20)
 })
 
-window.skylight.onStopped(reason => {
-  $('stopped').textContent = `Not receiving events. ${reason} Restart the app to try again.`
-  $('stopped').hidden = false
+window.skylight.onProblem(problem => {
+  $('problems').append(el('p', {}, problem))
+  $('problems').hidden = false
 })
 
 $('search').oninput = refilter
