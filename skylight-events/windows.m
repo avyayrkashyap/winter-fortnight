@@ -7,8 +7,10 @@
 //   mouse <x y w h>       sends clicks in that area here as {"mouse":type,x,y}; without an area, stops (see "Mouse")
 //   groups 1,2,3 4,5      the windows in each Space, which always appear together
 //   arrange X,Y,W,H 1,x,y,w,h ...   moves and resizes windows, inside the area X,Y,W,H
-//   stage                 with Stage Manager off, covers everything behind the focused window (see "Backdrop")
-// Needs Accessibility (list, focus) and Screen Recording (titles, shoot).
+//   hide <on|off>         whether to cover everything behind the focused window (see "Backdrop"). Never with Stage Manager on
+//   stage                 does that now, for the window that is focused now
+//   pictures              asks the person for Screen Recording
+// Needs Accessibility. Without Screen Recording there are no pictures and no titles.
 #import <Cocoa/Cocoa.h>
 #include <dlfcn.h>
 
@@ -199,6 +201,7 @@ static uint32_t staged;         // the focused window the backdrop was placed fo
 static uint32_t gathered;       // the focused window whose Space was last brought together
 static int tries;
 static NSArray<NSArray<NSNumber *> *> *groups;
+static BOOL focusing;           // hide everything behind the window in use: see "hide"
 static BOOL revealed;           // the person clicked the backdrop to see everything again
 
 @implementation Backdrop
@@ -219,8 +222,8 @@ static void make_backdrop(void) {
     backdrop.animationBehavior = NSWindowAnimationBehaviorNone;
     backdrop.backgroundColor = NSColor.blackColor;
     backdrop.contentView.wantsLayer = YES;
-    // Transient hides it in Mission Control, so every window can still be found there.
-    backdrop.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient
+    // Stationary: see "Exposé".
+    backdrop.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary
         | NSWindowCollectionBehaviorIgnoresCycle | NSWindowCollectionBehaviorFullScreenNone;
 }
 
@@ -302,7 +305,7 @@ static BOOL gather(uint32_t wid) {
 
 static void put_backdrop_behind(uint32_t wid) {
     int cid = SLSMainConnectionID();
-    if (stage_manager_on()) { [backdrop orderOut:nil]; staged = 0; return; }
+    if (!focusing || stage_manager_on()) { [backdrop orderOut:nil]; staged = 0; return; }
     NSArray *spaces = CFBridgingRelease(SLSCopySpacesForWindows(cid, 7, (__bridge CFArrayRef)@[@(wid)]));
     if (!spaces.count || SLSSpaceGetType(cid, [spaces[0] unsignedLongLongValue]) == 4) return;     // fullscreen already
 
@@ -354,7 +357,70 @@ static void put_backdrop_behind(uint32_t wid) {
     [backdrop orderWindow:NSWindowBelow relativeTo:lowest.integerValue];
 }
 
+// Exposé: App Exposé, Mission Control and Show Desktop. They would shrink the backdrop along with the windows, as if the
+// desktop itself went away. So it keeps still, and only steps aside: under all of the app's windows in App Exposé, and
+// out of sight in the other two. The Dock runs them, and shows it by the windows it puts up: layer 18 for App Exposé and
+// Show Desktop, layer 17 for the icons in Mission Control. It also says so itself, but only once the windows have moved.
+
+static void stage(void);
+static BOOL aside;
+static BOOL everything;         // the Dock said it is Mission Control or Show Desktop
+
+static void fade(CGFloat alpha) {
+    static CGFloat target = 1;
+    if (alpha == target) return;
+    target = alpha;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *c) { c.duration = .15; backdrop.animator.alphaValue = alpha; }];
+}
+
+static void dock_said(AXObserverRef observer, AXUIElementRef dock, CFStringRef what, void *info) {
+    everything = !CFEqual(what, CFSTR("AXExposeExit"));
+    for (NSNumber *ms in @[@0, @30, @150])      // its windows go a moment later
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms.intValue * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ stage(); });
+}
+
+static pid_t watch_dock(void) {
+    static pid_t watched;
+    static AXObserverRef observer;
+    pid_t pid = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject.processIdentifier;
+    if (!pid || pid == watched) return pid;
+    watched = pid;              // the first time, and whenever the Dock restarts
+    everything = NO;
+    if (observer) CFRelease(observer);
+    observer = NULL;
+    if (AXObserverCreate(pid, dock_said, &observer)) return pid;
+    id dock = CFBridgingRelease(AXUIElementCreateApplication(pid));
+    for (NSString *what in @[@"AXExposeShowAllWindows", @"AXExposeShowDesktop", @"AXExposeExit"])
+        AXObserverAddNotification(observer, (__bridge AXUIElementRef)dock, (__bridge CFStringRef)what, NULL);
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
+    return pid;
+}
+
+static BOOL step_aside(void) {
+    pid_t dock = watch_dock(), app = 0;
+    BOOL open = everything, all = everything;
+    NSNumber *lowest = nil, *last = nil, *above = nil;      // the app's lowest window, and the one the backdrop is under now
+    for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID))) {
+        pid_t owner = [w[(id)kCGWindowOwnerPID] intValue];
+        int layer = [w[(id)kCGWindowLayer] intValue];
+        if (owner == dock && (layer == 17 || layer == 18)) { open = YES; all = all || layer == 17; }
+        NSNumber *id = w[(__bridge NSString *)kCGWindowNumber];
+        if (id.integerValue == backdrop.windowNumber) { above = last; continue; }
+        if (!is_normal(w)) continue;
+        last = id;
+        app = app ?: owner;
+        if (owner == app) lowest = id;
+    }
+    if (open && backdrop.visible) {
+        if (all) fade(0);
+        else if (lowest && ![above isEqual:lowest]) [backdrop orderWindow:NSWindowBelow relativeTo:lowest.integerValue];
+    } else if (!open) fade(1);
+    if (open != aside) backdrop.ignoresMouseEvents = aside = open;      // even out of sight, it would take the clicks
+    return open;
+}
+
 static void stage(void) {
+    if (step_aside()) return;
     ProcessSerialNumber psn;
     int owner, stagedOwner;
     pid_t pid;
@@ -506,6 +572,12 @@ static void run(NSString *line) {
     if ([w[0] isEqual:@"list"]) list();
     else if ([w[0] isEqual:@"release"]) wait_for_release();
     else if ([w[0] isEqual:@"stage"]) stage();
+    else if ([w[0] isEqual:@"hide"] && w.count == 2) {
+        focusing = [w[1] isEqual:@"on"];
+        if (!focusing) { [backdrop orderOut:nil]; staged = 0; }
+        stage();
+    }
+    else if ([w[0] isEqual:@"pictures"]) CGRequestScreenCaptureAccess();   // macOS asks the person, but only the first time
     else if ([w[0] isEqual:@"mouse"]) watch_mouse(w.count == 5
         ? CGRectMake(w[1].doubleValue, w[2].doubleValue, w[3].doubleValue, w[4].doubleValue) : CGRectZero);
     else if ([w[0] isEqual:@"groups"]) set_groups([w subarrayWithRange:NSMakeRange(1, w.count - 1)]);
@@ -535,13 +607,10 @@ int main(void) {
     searched = [NSMutableSet set];
     iconsSent = [NSMutableSet set];
     AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)CFBridgingRelease(AXUIElementCreateSystemWide()), 0.5);   // for every app
-    // Both calls show the system prompt the first time, and do nothing once access is granted.
-    BOOL ax = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{ (__bridge id)kAXTrustedCheckOptionPrompt: @YES });
-    BOOL screen = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess();
     [NSApplication sharedApplication];
     NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;     // no Dock icon
     make_backdrop();
-    answer(@{ @"accessibility": @(ax), @"screenRecording": @(screen), @"backdrop": @(backdrop.windowNumber) });
+    answer(@{ @"backdrop": @(backdrop.windowNumber) });
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         char *line = NULL; size_t cap = 0; ssize_t n;

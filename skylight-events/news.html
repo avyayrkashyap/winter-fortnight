@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>What’s New</title>
+    <link rel="stylesheet" href="pages.css" />
+    <style>
+      body { display: flex; flex-direction: column; line-height: 22px; }
+      h1 { flex: none; padding: 56px 40px 24px; }
+      main { flex: 1; overflow-y: auto; background: var(--back-2); }
+      section { display: flex; gap: 20px; padding: 24px 40px 0; }
+      section:last-child { padding-bottom: 28px; }
+      section:first-child { padding: 0 40px 28px; background: var(--back); }
+      h2 { flex: none; display: flex; align-items: center; gap: 10px; width: 72px; height: 22px; font-size: 15px; font-weight: 600; }
+      section:first-child h2 { color: var(--ink); }
+      section > div { display: grid; gap: 14px; }
+    </style>
+  </head>
+  <body>
+    <div class="drag"></div>
+    <h1>What’s New</h1>
+    <!-- Versions follow semver. For each one, run `npm version <kind> --no-git-tag-version`, where the kind is
+         patch: something was fixed, minor: something is new, major: something people rely on works differently.
+         Then add a section on top. A few lines, about what people will notice. -->
+    <main>
+      <section>
+        <h2><i class="mark lit"></i>1.1.1</h2>
+        <div><p><b>The desktop stays still in App Exposé.</b> Only your windows move.</p></div>
+      </section>
+      <section>
+        <h2><i class="mark"></i>1.1.0</h2>
+        <div>
+          <p><b>A new layout for three windows.</b> One takes half the screen, the other two share the rest.</p>
+          <p><b>Spaces sit beside your apps.</b> The one you used last comes first.</p>
+          <p><b>New Spaces wait by the plus</b> until you open them.</p>
+        </div>
+      </section>
+      <section>
+        <h2><i class="mark"></i>1.0.0</h2>
+        <div><p>The first version: Option+Tab, Spaces, and focus on one window.</p></div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,5 +1,5 @@
-// npm test: checks the Option+Tab keys and Spaces, and that SkyLight still delivers window events. Worth running after a macOS update.
-const { app, BrowserWindow } = require('electron')
+// npm test: checks the Option+Tab keys, Spaces and the tutorial, and that SkyLight still delivers window events. Worth running after a macOS update.
+const { app, BrowserWindow, ipcMain } = require('electron')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const assert = require('node:assert')
@@ -86,10 +86,39 @@ function checkLayouts() {
   assert.equal(space(3).front, 1) // the one used last gets focus
 }
 
+// Every step shows the right words and buttons, and pressing the main button asks for the right thing.
+async function checkTutorial() {
+  const page = new BrowserWindow({ show: false, webPreferences: { preload: `${__dirname}/preload.js` } })
+  await page.loadFile('tutorial.html')
+  const at = async (step, state) => {
+    page.webContents.send('tutorial', { step, did: [], allowed: false, pictures: false, hideOthers: false, ...state })
+    const asked = new Promise(done => ipcMain.once('tutorial', (_, action, value) => done(`${action} ${value}`)))
+    const shown = await page.webContents.executeJavaScript(`{
+      const now = [...document.querySelectorAll('section')].filter(s => !s.hidden), buttons = [...now[0].querySelectorAll('button')]
+      ;(buttons.find(b => b.className === 'main') ?? buttons[0]).click()
+      now.map(s => s.id) + ' | ' + buttons.map(b => b.textContent) + ' | ' + document.querySelectorAll('#progress .lit').length
+    }`)
+    return `${shown} | ${await asked}`
+  }
+  assert.equal(await at(0), 'welcome | Get started | 0 | step 1')
+  assert.equal(await at(1), 'access | Open System Settings | 1 | allow false')
+  assert.equal(await at(1, { allowed: true }), 'access-on | Continue | 1 | step 2')
+  assert.equal(await at(2), 'pictures | Allow pictures,Use icons | 2 | pictures false')
+  assert.equal(await at(2, { pictures: true }), 'pictures-on | Continue | 2 | step 3')
+  assert.equal(await at(3), 'switch | Skip | 3 | step 4')
+  assert.equal(await at(3, { did: ['switch'] }), 'switch | Continue | 3 | step 4')
+  assert.equal(await at(4, { did: ['switch'] }), 'space | Skip | 4 | step 5')
+  assert.equal(await at(4, { did: ['space', 'switch'] }), 'space | Continue | 4 | step 5')
+  assert.equal(await at(5), 'focus | Turn on,Not now | 5 | finish true')
+  assert.equal(await at(5, { hideOthers: true }), 'focus | Keep on,Turn off | 5 | finish true')
+  page.destroy()
+}
+
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   checkKeys()
   checkSpaces()
+  await checkTutorial()
   const seen = []
   const listener = spawn(`${__dirname}/listener`)
   createInterface({ input: listener.stdout }).on('line', line => seen.push(JSON.parse(line)))
@@ -101,6 +130,7 @@ app.whenReady().then(async () => {
   listener.kill()
   const mine = seen.filter(e => e.window === id)
   assert(mine.some(e => e.id === 1325), 'nothing arrived when the window opened')
+  assert(mine.some(e => e.id === 811), 'nothing arrived before the window opened')
   // On the visible Space a closing window fades out (816); elsewhere it is destroyed straight away (1326).
   assert(mine.some(e => e.id === 816 || e.id === 1326), 'nothing arrived when the window closed')
   console.log(`ok, ${mine.length} events for the test window:`, mine.map(e => e.id).join(' '))

@@ -16,9 +16,10 @@
 SKYLIGHT_FUNCTIONS
 #undef FN
 
-enum { CLOSED = 804, REORDERED = 808, ON_SCREEN = 815, OFF_SCREEN = 816, CREATED = 1325, DESTROYED = 1326,
+enum { CLOSED = 804, REORDERED = 808, NEW = 811, ON_SCREEN = 815, OFF_SCREEN = 816, CREATED = 1325, DESTROYED = 1326,
     SPACE_SWITCHED = 1401, APP_SWITCHED = 1508 };      // Space: one of macOS's, not one of this app's
-static const uint32_t EVENTS[] = { CLOSED, REORDERED, ON_SCREEN, OFF_SCREEN, CREATED, DESTROYED, SPACE_SWITCHED, APP_SWITCHED };
+// NEW comes before CREATED, and also for the Dock's own windows, which is how Exposé starts.
+static const uint32_t EVENTS[] = { CLOSED, REORDERED, NEW, ON_SCREEN, OFF_SCREEN, CREATED, DESTROYED, SPACE_SWITCHED, APP_SWITCHED };
 
 static int cid;
 

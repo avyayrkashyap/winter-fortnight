@@ -95,7 +95,7 @@ function rowOf(apps, spaces, areaOf) {
 // A helper that ends this way was stopped along with the app, for example by Ctrl-C. Otherwise something went wrong.
 const wasStopped = signal => ['SIGINT', 'SIGTERM', 'SIGHUP'].includes(signal)
 
-async function startSwitcher({ onProblem }) {
+async function startSwitcher({ onProblem, onDid, hideOthers: hiding }) {
   const overlay = new BrowserWindow({
     type: 'panel', show: false, frame: false, transparent: true, hasShadow: false, roundedCorners: false, focusable: false,
     resizable: false, skipTaskbar: true, hiddenInMissionControl: true, enableLargerThanScreen: true,
@@ -229,9 +229,8 @@ async function startSwitcher({ onProblem }) {
   }
 
   function onList(list) {
-    // This app has no windows to switch to. If it is in front, after a click on its Dock icon, the next app is the one to go to.
-    const ours = list[0]?.pid === process.pid
-    apps = list.filter(a => a.pid !== process.pid)
+    apps = list
+    const ours = BrowserWindow.getFocusedWindow() // such as the tutorial. It isn't in the list, so the first app is the one to go to.
     const front = apps[0]?.windows.find(w => w.onScreen)
     if (front) {
       // A Space is used as a whole. Opening it gives each of its apps a turn in front, so they all move up in macOS's order.
@@ -257,7 +256,7 @@ async function startSwitcher({ onProblem }) {
     if (visible.length) ask('shoot ' + visible.map(w => w.id).join(' '))
   }
 
-  // With Stage Manager off, the helper hides everything behind the focused window. Now, and again as
+  // The helper hides everything behind the focused window, if the person wants that and Stage Manager is off. Now, and again as
   // things settle: an event can arrive a moment before the change it is about.
   function stage() {
     stageTimers.forEach(clearTimeout)
@@ -281,6 +280,7 @@ async function startSwitcher({ onProblem }) {
     const win = entry.windows[entry.front ?? state.win]
     finish()
     ask(`focus ${win?.pid ?? entry.pid} ${win?.id ?? 0}`)
+    onDid('switch')
     if (entry.pids) {
       use(spaces[entry.space])
       layOut(entry)
@@ -315,6 +315,7 @@ async function startSwitcher({ onProblem }) {
     }
     askGroups()
     stage()
+    if (to === 'new') onDid('space')
     // Stay on the same app or Space, which may have moved along the row. If it is gone, follow the window.
     const before = state.row[state.at]
     const row = rowNow()
@@ -336,18 +337,17 @@ async function startSwitcher({ onProblem }) {
     else if (m.mouse) onMouse(m)
     else if (m.released) onReleased()
     else {
-      const missing = [!m.accessibility && 'Accessibility', !m.screenRecording && 'Screen Recording'].filter(Boolean)
-      if (missing.length) onProblem(`Option+Tab needs ${missing.join(' and ')} access. Allow the app you started this from, such as Terminal, in System Settings > Privacy & Security. Then restart.`)
       backdropId = m.backdrop
       askGroups()
       ask('list') // the first list is slow, so get it done before the first Option+Tab
-      stage()
+      hideOthers(hiding)
     }
   })
 
   const taken = [['Alt+Tab', 'tab'], ['Alt+Shift+Tab', 'back']].filter(([shortcut, key]) => !globalShortcut.register(shortcut, () => press(key)))
   if (taken.length) onProblem('Another app is already using Option+Tab. Quit it, then restart this app.')
 
+  const hideOthers = on => ask(`hide ${on ? 'on' : 'off'}`)
   const overlayId = Number(overlay.getMediaSourceId().split(':')[1])
   return {
     // Each event from the listener means another window may be the focused one.
@@ -359,6 +359,9 @@ async function startSwitcher({ onProblem }) {
       clearTimeout(settleTimer)
       settleTimer = setTimeout(() => { if (!queued) ask('list') }, SETTLE)
     },
+    hideOthers, // everything behind the window in use
+    askForPictures: () => ask('pictures'),
+    isOpen: () => overlay.isVisible(),
     stop: () => helper.kill(),
   }
 }

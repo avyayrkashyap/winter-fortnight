@@ -1,7 +1,7 @@
 {
   "name": "skylight-events",
   "private": true,
-  "version": "0.0.1",
+  "version": "1.1.1",
   "description": "Option+Tab window switcher with Spaces, built on macOS's private SkyLight framework",
   "main": "main.js",
   "scripts": {
