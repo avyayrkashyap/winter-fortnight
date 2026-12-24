@@ -1,5 +1,5 @@
 // Option+Tab: a row of apps and Spaces, and under it the windows of the selected one.
-// A Space is a group of windows the person dragged together. They always appear together.
+// A Space is a group of windows the person dragged together. They always appear together, side by side.
 const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
@@ -13,39 +13,65 @@ const QUICK_TAP = 120 // ms. Released sooner than this, it switches without show
 // closed, reordered, on screen, off screen, created, destroyed, Space switched, app switched
 const REFOCUS = [804, 808, 815, 816, 1325, 1326, 1401, 1508]
 const LAND = 260 // ms for windows to glide from the overlay to their real place, as in overlay.html
+const GAP = 8 // points between the windows of a Space, as in macOS's own tiling
+const LAYOUTS = [2, 3, 4] // halves, thirds, quarters. A layout is its number of places.
 const SETTLE = 700 // ms for Stage Manager to finish moving windows before they are photographed
 
-// Pure: takes { row, at, win, zone } and a key, returns the new selection.
+// Pure: takes { row, at, win, zone } and a key, returns the new selection. A Space is selected as a whole:
+// down goes to its layouts, not its windows.
 function move(s, key) {
   const step = (i, by, n) => (i + by + n) % n
   const windows = s.row[s.at].windows.length
+  const below = s.row[s.at].pids ? 'layouts' : 'windows'
   const along = by => ({ ...s, zone: 'row', win: 0, at: step(s.at, by, s.row.length) })
   if (key === 'tab') return along(1)
   if (key === 'back') return along(-1)
-  if (key === 'down') return windows ? { ...s, zone: 'windows' } : s
+  if (key === 'down') return windows ? { ...s, zone: below } : s
   if (key === 'up') return { ...s, zone: 'row', win: 0 }
+  if (s.zone === 'layouts') return s // left and right change the Space itself: see press
   const by = key === 'right' ? 1 : -1
   return s.zone === 'row' ? along(by) : { ...s, win: step(s.win, by, windows) }
 }
 
 // Pure: puts a window in the Space at index `to` (spaces.length makes a new one), or in none if `to` is null.
-// A window is in one Space at most, and a Space with no windows left is gone.
+// A window is in one Space at most, and a Space with no windows left is gone. A Space is { windows, layout }.
+// The layout is only there if the person chose one, and is forgotten when a window comes or goes.
 function put(spaces, { id, pid }, to) {
-  const next = spaces.map(s => s.filter(w => w.id !== id))
-  if (to !== null) next[to] = [...(next[to] ?? []), { id, pid }]
-  return next.filter(s => s.length)
+  const member = spaces.flatMap(s => s.windows).find(w => w.id === id && w.pid === pid) ?? { id, pid }
+  const next = spaces.map(s => s.windows.filter(w => w.id !== id))
+  if (to !== null) next[to] = [...(next[to] ?? []), member]
+  return next
+    .map((windows, i) => windows.length === spaces[i]?.windows.length ? spaces[i] : { windows })
+    .filter(s => s.windows.length)
+}
+
+// Pure: the places of a layout in an area: columns, or two by two.
+// ponytail: always columns, also on a display that stands upright. Swap the two if anyone uses one.
+function places(layout, { x, y, width, height }) {
+  const columns = layout === 4 ? 2 : layout, rows = layout / columns
+  const w = Math.floor((width - GAP * (columns + 1)) / columns), h = Math.floor((height - GAP * (rows + 1)) / rows)
+  return Array.from({ length: layout }, (_, i) => (
+    { x: x + GAP + (i % columns) * (w + GAP), y: y + GAP + Math.floor(i / columns) * (h + GAP), width: w, height: h }))
 }
 
 const latestFirst = (x, y) => (y.used ?? 0) - (x.used ?? 0)
 
 // Pure: the apps, then each Space that still has an open window. A window in a Space shows only there,
-// so an app with no other windows leaves the apps until one is taken out again.
-function rowOf(apps, spaces) {
+// so an app with no other windows leaves the apps until one is taken out again. While a window is full screen
+// it can't be beside the others, so it counts as out of its Space. `areaOf` gives the usable part of a window's display.
+function rowOf(apps, spaces, areaOf) {
   const open = new Map(apps.flatMap(a => a.windows).map(w => [w.id, w]))
-  const groups = spaces.map((members, space) => {
-    const found = members.filter(m => open.get(m.id)?.pid === m.pid)
-    return { space, pids: [...new Set(found.map(m => m.pid))], windows: found.map(m => open.get(m.id)).sort(latestFirst) }
-  }).filter(s => s.windows.length)
+  const groups = spaces.map((s, space) => {
+    const windows = s.windows.map(m => [m, open.get(m.id)]).filter(([m, w]) => w?.pid === m.pid && !w.fullscreen).map(([, w]) => w)
+    if (!windows.length) return null
+    const front = windows.indexOf([...windows].sort(latestFirst)[0]) // the one that gets focus
+    const layout = s.layout ?? Math.min(windows.length, 4) // one window has the display to itself
+    const area = areaOf(windows[front])
+    const at = places(layout, area)
+    // With more windows than places, the rest go behind the first ones.
+    const frames = windows.map((_, i) => at[i % layout])
+    return { space, pids: [...new Set(windows.map(w => w.pid))], windows, front, layout, area, frames }
+  }).filter(Boolean)
   const grouped = new Set(groups.flatMap(s => s.windows))
   return apps
     .map(a => ({ ...a, windows: a.windows.filter(w => !grouped.has(w)) }))
@@ -85,11 +111,16 @@ async function startSwitcher({ onProblem }) {
   // ponytail: ids of closed windows are never cleaned out; they match nothing and take a few bytes each.
   const spacesFile = path.join(app.getPath('userData'), 'spaces.json')
   let spaces = []
-  try { spaces = JSON.parse(fs.readFileSync(spacesFile, 'utf8')) } catch {}
+  try { spaces = JSON.parse(fs.readFileSync(spacesFile, 'utf8')).map(s => Array.isArray(s) ? { windows: s } : s) } catch {} // a list: from before layouts
+  const save = () => { // at once: two saves at the same time could mix up the file
+    try { fs.writeFileSync(spacesFile, JSON.stringify(spaces)) } catch (err) { onProblem(`Couldn't save your Spaces. ${err.message}`) }
+  }
+  const areaOf = w => screen.getDisplayMatching({ x: Math.round(w.x), y: Math.round(w.y), width: Math.round(w.width), height: Math.round(w.height) }).workArea
+  const rowNow = () => rowOf(apps, spaces, areaOf)
 
   const helper = spawn(path.join(__dirname, 'windows'))
   const ask = command => { if (helper.stdin.writable) helper.stdin.write(command + '\n') }
-  const askGroups = () => ask(['groups', ...spaces.map(s => s.map(w => w.id).join(','))].join(' '))
+  const askGroups = () => ask(['groups', ...spaces.map(s => s.windows.map(w => w.id).join(','))].join(' '))
   let problem = ''
   helper.stderr.on('data', text => { problem += text })
   helper.stdin.on('error', () => {})
@@ -105,8 +136,28 @@ async function startSwitcher({ onProblem }) {
     draw('select', state)
   }
 
+  function setLayout(layout) {
+    const entry = state?.row[state.at]
+    if (!entry?.pids || !LAYOUTS.includes(layout)) return
+    spaces[entry.space].layout = layout
+    save()
+    select({ ...state, row: rowNow() })
+  }
+
+  const area4 = f => [f.x, f.y, f.width, f.height].join(',')
+  const arrange = (area, moves) => ask(['arrange', area4(area), ...moves.map(([id, f]) => `${id},${area4(f)}`)].join(' '))
+
+  // Puts a Space's real windows in their places, and remembers where each was, for when it is taken out.
+  function layOut({ space, windows, area, frames }) {
+    for (const w of windows) spaces[space].windows.find(m => m.id === w.id).was ??= { x: w.x, y: w.y, width: w.width, height: w.height }
+    save()
+    arrange(area, windows.map((w, i) => [w.id, frames[i]]))
+  }
+
   function press(key) {
-    if (state) {
+    if (state?.zone === 'layouts' && (key === 'left' || key === 'right')) {
+      setLayout(LAYOUTS.at((LAYOUTS.indexOf(state.row[state.at].layout) + (key === 'right' ? 1 : -1)) % LAYOUTS.length))
+    } else if (state) {
       select(move(state, key))
     } else if (queued) {
       queued.push(key)
@@ -172,7 +223,7 @@ async function startSwitcher({ onProblem }) {
       a.windows.sort(latestFirst)
     }
     if (queued && !state && apps.length) {
-      const row = rowOf(apps, spaces)
+      const row = rowNow()
       select(queued.reduce(move, { row, at: startAt(row, front, queued[0]), win: 0, zone: 'row' }))
     }
     // Parked windows can only be photographed tiny or not at all, so they keep the picture from when they were on stage.
@@ -201,21 +252,23 @@ async function startSwitcher({ onProblem }) {
     if (!state) return
     if (dragging) { letGo = true; return }
     const entry = state.row[state.at]
-    const win = entry.windows[state.win]
+    const win = entry.windows[entry.front ?? state.win]
     finish()
     ask(`focus ${win?.pid ?? entry.pid} ${win?.id ?? 0}`)
+    if (entry.pids) layOut(entry)
     ask('stage') // now, while the overlay still covers the desktop
     // The switch has happened underneath. A full screen or parked window has no place here to glide to.
     if (!win || win.fullscreen || win.parked || !overlay.isVisible()) return hide()
     overlay.setIgnoreMouseEvents(true)
-    const together = spaces.find(s => s.some(w => w.id === win.id)) ?? [win]
-    draw('land', { ids: together.map(w => w.id), bounds: overlay.getBounds() })
+    const going = entry.pids ? entry.windows.map((w, i) => [w.id, entry.frames[i]]) : [[win.id, win]]
+    draw('land', { going, bounds: overlay.getBounds() })
     landTimer = setTimeout(fade, LAND, .8)
   }
 
   ipcMain.on('pick', (_, { at, win }) => {
     if (state) select({ ...state, at, win: win ?? 0, zone: win === undefined ? 'row' : 'windows' })
   })
+  ipcMain.on('arrange', (_, layout) => setLayout(layout))
   ipcMain.on('drag', (_, on) => {
     dragging = on
     if (!on && letGo) { letGo = false; onReleased() }
@@ -223,13 +276,23 @@ async function startSwitcher({ onProblem }) {
   ipcMain.on('drop', (_, { id, to }) => {
     const win = apps.flatMap(a => a.windows).find(w => w.id === id)
     if (!state || !win || (to !== null && win.fullscreen)) return
+    const left = spaces.find(s => s.windows.some(w => w.id === id))
+    const { was } = left?.windows.find(w => w.id === id && w.pid === win.pid) ?? {}
     spaces = put(spaces, win, to === 'new' ? spaces.length : to)
-    fs.writeFile(spacesFile, JSON.stringify(spaces), err => { if (err) onProblem(`Couldn't save your Spaces. ${err.message}`) })
+    save()
+    if (was && to === null) {
+      arrange(was, [[id, was]]) // exactly, even if that is partly off the display
+      Object.assign(win, was)
+    }
     askGroups()
     stage()
     // Stay on the same app or Space, which may have moved along the row. If it is gone, follow the window.
     const before = state.row[state.at]
-    const row = rowOf(apps, spaces)
+    const row = rowNow()
+    // The rest of the Space it left move up to the next layout. If they were never laid out, that waits until it is opened.
+    const rest = left?.windows.filter(m => m.id !== id && m.was).map(m => m.id)
+    const smaller = rest?.length && row.find(e => e.pids && e.windows.some(w => rest.includes(w.id)))
+    if (smaller) layOut(smaller)
     const same = row.findIndex(e => before.pid ? e.pid === before.pid
       : e.pids && e.windows.some(w => w.id !== id && before.windows.some(b => b.id === w.id)))
     if (same >= 0) return select({ ...state, row, at: same, win: Math.min(state.win, Math.max(0, row[same].windows.length - 1)) })
@@ -270,4 +333,4 @@ async function startSwitcher({ onProblem }) {
   }
 }
 
-module.exports = { startSwitcher, move, put, rowOf, startAt }
+module.exports = { startSwitcher, move, put, places, rowOf, startAt }

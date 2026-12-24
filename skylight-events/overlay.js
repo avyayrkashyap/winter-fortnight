@@ -31,19 +31,32 @@ function place(i, front, count) {
   return { ...s, x: s.x * side, tilt: -s.tilt * side }
 }
 
+const fit = ({ width, height }) => Math.min(680 / width, 440 / height)
+
+// An app's windows stand around the one that is selected. A Space's are where they will be on the display, only smaller.
+function spot(entry, i, front) {
+  const { area, frames, windows } = entry
+  if (!frames) {
+    const k = Math.min(1, fit(windows[i]))
+    return { ...place(i, front, windows.length), y: 0, w: windows[i].width * k, h: windows[i].height * k }
+  }
+  const f = frames[i], k = fit(area)
+  return { x: (f.x + f.width / 2 - area.x - area.width / 2) * k, y: (f.y + f.height / 2 - area.y - area.height / 2) * k,
+    w: f.width * k, h: f.height * k, k: 1, tilt: 0, z: i === entry.front ? windows.length + 1 : windows.length - i, o: 1 }
+}
+
 const SLIDE = 480 // how far windows travel when another app or Space is selected
 const CENTRE = 480 // the middle of the stage, from the top
 
 function stand(node, p) {
-  const values = { x: `${p.x}px`, y: `${p.y ?? 0}px`, k: p.k, tilt: `${p.tilt}deg`, z: p.z, o: p.o }
+  node.at = p
+  const values = { x: `${p.x}px`, y: `${p.y}px`, w: `${p.w}px`, h: `${p.h}px`, k: p.k, tilt: `${p.tilt}deg`, z: p.z, o: p.o }
   for (const name in values) node.style.setProperty(`--${name}`, values[name])
 }
 
 function leave(node, slide) {
   node.classList.add('leaving')
-  node.style.setProperty('--x', `${parseFloat(node.style.getPropertyValue('--x')) - slide}px`)
-  node.style.setProperty('--z', 1)
-  node.style.setProperty('--o', 0)
+  stand(node, { ...node.at, x: node.at.x - slide, z: 0, o: 0 })
   node.leaving = setTimeout(() => node.remove(), slide ? 300 : 0)
 }
 
@@ -68,12 +81,9 @@ function spaceIcons(pids) {
 }
 
 function windowNode(w) {
-  const k = Math.min(1, 680 / w.width, 440 / w.height)
   const node = el('div', { className: 'window' }, el('div', { className: 'picture' }), el('p', {}, w.title || w.app),
     el('button', { className: 'remove' }, 'Remove from Space'))
   node.dataset.id = w.id
-  node.style.setProperty('--w', `${w.width * k}px`)
-  node.style.setProperty('--h', `${w.height * k}px`)
   return node
 }
 
@@ -99,9 +109,19 @@ function render() {
     node.className = ['tile', ...names, entry === current && 'picked', !entry.windows.length && 'bare'].filter(Boolean).join(' ')
     node.dataset.at = row.indexOf(entry)
   }
-  $('switcher').className = zone === 'windows' ? 'among-windows' : ''
+  $('switcher').className = zone === 'row' ? '' : 'below'
   $('switcher').classList.toggle('dragging', !!drag)
   $('switcher').classList.toggle('in-space', !!current.pids)
+  if (current.pids) {
+    const k = fit(current.area)
+    $('desk').style.setProperty('--w', `${current.area.width * k}px`)
+    $('desk').style.setProperty('--h', `${current.area.height * k}px`)
+    for (const node of $('layouts').children) {
+      const picked = Number(node.dataset.layout) === current.layout
+      node.classList.toggle('picked', picked)
+      node.ariaPressed = picked
+    }
+  }
 
   const apps = row.filter(e => e.pid)
   sync($('apps'), apps, a => a.pid, a => el('div', { ariaLabel: a.name }, iconOf(a.pid))).forEach((n, i) => mark(n, apps[i]))
@@ -124,7 +144,7 @@ function render() {
   const onStage = new Map([...$('stage').children].map(node => [Number(node.dataset.id), node]))
   for (const [id, node] of onStage) if (!node.leaving && !windows.some(w => w.id === id)) leave(node, slide)
   windows.forEach((w, i) => {
-    const p = place(i, win, windows.length)
+    const p = spot(current, i, win)
     const known = onStage.get(w.id) // still here, or on its way out: it turns around from where it is
     const node = known ?? windowNode(w)
     clearTimeout(node.leaving)
@@ -199,11 +219,14 @@ addEventListener('pointerup', e => {
     render()
   } else if (wasPressed && selection) {
     const tile = e.target.closest('.tile')
-    const front = selection.row[selection.at].windows[selection.win]
-    if (e.target.closest('.remove')) window.skylight.drop(front.id, null)
+    const layout = e.target.closest('.layout')
+    const current = selection.row[selection.at]
+    const front = current.pids ? null : current.windows[selection.win] // the plus takes one window, not a whole Space
+    if (e.target.closest('.remove')) window.skylight.drop(wasPressed.win.id, null)
+    else if (layout) window.skylight.arrange(Number(layout.dataset.layout))
     else if (tile?.id === 'new') { if (front && !front.fullscreen) window.skylight.drop(front.id, 'new') }
     else if (tile) window.skylight.pick(Number(tile.dataset.at))
-    else if (wasPressed.win) window.skylight.pick(selection.at, Number(wasPressed.node.dataset.win))
+    else if (wasPressed.win && !current.pids) window.skylight.pick(selection.at, Number(wasPressed.node.dataset.win))
   }
 })
 addEventListener('pointercancel', () => {
@@ -221,20 +244,21 @@ window.skylight.onApps(apps => {
 })
 window.skylight.onSelect(next => { selection = next; render() })
 window.skylight.onShot(({ shot, image }) => { shots.set(shot, image); if (selection && !landing) render() })
-window.skylight.onLand(({ ids, bounds }) => {
+window.skylight.onLand(({ going, bounds }) => {
   if (!selection) return
   landing = true
   $('switcher').className = 'landing'
   const zoom = bounds.width / innerWidth // screen points per CSS pixel
-  for (const w of selection.row[selection.at].windows) {
-    const node = [...$('stage').children].find(n => Number(n.dataset.id) === w.id)
-    if (!node) continue
-    if (!ids.includes(w.id)) { node.style.setProperty('--o', 0); continue }
+  const to = new Map(going) // window id -> where it is on the display
+  for (const node of $('stage').querySelectorAll('.window')) {
+    const f = to.get(Number(node.dataset.id))
+    if (node.leaving) continue
+    if (!f) { stand(node, { ...node.at, o: 0 }); continue }
     stand(node, {
-      x: (w.x + w.width / 2 - bounds.x) / zoom - innerWidth / 2,
-      y: (w.y + w.height / 2 - bounds.y) / zoom - CENTRE,
-      k: w.width / zoom / parseFloat(node.style.getPropertyValue('--w')),
-      tilt: 0, z: node.style.getPropertyValue('--z'), o: 1,
+      ...node.at, tilt: 0, o: 1,
+      x: (f.x + f.width / 2 - bounds.x) / zoom - innerWidth / 2,
+      y: (f.y + f.height / 2 - bounds.y) / zoom - CENTRE,
+      k: f.width / zoom / node.at.w,
     })
   }
 })

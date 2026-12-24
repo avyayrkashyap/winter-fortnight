@@ -18,7 +18,9 @@
         --idle: light-dark(#8fa3b7, #8794ad);
         --accent: light-dark(#155ed3, #5c97ff);
         --shade: light-dark(#2e41533d, #00000080);
-        --move: .26s cubic-bezier(.2, .8, .2, 1); /* switcher.js waits for this: LAND */
+        --time: .26s; /* switcher.js waits for this: LAND */
+        --ease: cubic-bezier(.2, .8, .2, 1);
+        --move: var(--time) var(--ease);
       }
       * { box-sizing: border-box; }
       body { margin: 0; height: 100vh; overflow: hidden; color: var(--ink); font: 14px/20px system-ui, sans-serif; cursor: default; user-select: none; -webkit-font-smoothing: antialiased; }
@@ -34,9 +36,9 @@
       .tile > img { width: 100%; max-width: 60px; transition: max-width var(--move); }
       .tile.picked > img { max-width: 72px; }
       .tile.bare > img { opacity: .45; }
-      /* Blue marks what the arrow keys move: the row, or the windows below it. */
+      /* Blue marks what the arrow keys move: the row, or what is below it. */
       .tile.picked::after { content: ''; position: absolute; bottom: 4px; width: 16px; height: 4px; border-radius: 2px; background: var(--accent); }
-      .among-windows .tile.picked::after { background: var(--idle); }
+      .below .tile.picked::after { background: var(--idle); }
 
       .space { flex: none; background: var(--tile); grid-template-columns: 28px 28px; place-content: center; gap: 2px 4px; }
       .space > img, .space.picked > img { width: 28px; max-width: none; }
@@ -50,20 +52,32 @@
 
       #note { position: absolute; top: 216px; left: 0; right: 0; text-align: center; color: var(--quiet); }
 
+      /* A Space is shown as one display with its windows in place, and its layouts below. */
+      #desk { position: absolute; top: 480px; left: 50%; translate: -50% -50%; width: calc(var(--w) + 20px); height: calc(var(--h) + 20px); border-radius: 24px; background: var(--pill); box-shadow: inset 0 1px 0 var(--pill-edge), 0 28px 64px var(--shade); }
+      #layouts { position: absolute; top: 732px; left: 50%; translate: -50%; }
+      #desk, #layouts { opacity: 0; visibility: hidden; transition: opacity var(--move), visibility var(--move); }
+      .in-space :is(#desk, #layouts) { opacity: 1; visibility: visible; }
+      .layout { width: 60px; height: 44px; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--idle); display: grid; place-items: center; }
+      .layout:hover { background: var(--hover); }
+      .layout.picked { background: var(--tile); color: var(--ink); }
+      .below .layout.picked { color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
+
       #stage { position: absolute; top: 260px; left: 50%; }
       .window { position: absolute; top: 220px; z-index: var(--z); opacity: var(--o); }
-      .window, .picture, .window p { transition: transform var(--move), opacity var(--move), top var(--move); }
+      .window, .picture, .window p, .remove { transition-property: transform, opacity, top, left, width, height; transition-duration: var(--time); transition-timing-function: var(--ease); }
       .picture { position: absolute; left: calc(var(--w) / -2); top: calc(var(--h) / -2); width: var(--w); height: var(--h); display: grid; place-items: center; border-radius: 14px; overflow: hidden; background: var(--blank); box-shadow: 0 0 0 1px light-dark(#2e415326, #ffffff1f), 0 28px 64px var(--shade);
         transform: translate(var(--x), var(--y)) scale(var(--k)) perspective(2088px) rotateY(var(--tilt)); }
       .picture .shot { width: 100%; height: 100%; object-fit: cover; object-position: top; }
       .picture .icon { width: min(186px, 60%); }
       .window p { position: absolute; top: calc(var(--h) / 2 * var(--k) * 1.1 + 20px); left: -126px; width: 252px; text-align: center; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transform: translateX(var(--x)); }
       .window.front p { top: calc(var(--h) / 2 + 20px); left: -340px; width: 680px; color: var(--ink); font-size: 20px; line-height: 26px; font-weight: 600; }
-      .window.behind p { opacity: 0; }
-      .remove { display: none; position: absolute; top: calc(var(--h) / 2 + 58px); left: 0; translate: -50%; padding: 6px 14px; border: 0; border-radius: 16px; background: var(--pill); color: var(--ink); font: inherit; white-space: nowrap; }
-      .remove:hover { background: var(--hover); }
-      .in-space .window.front .remove { display: block; }
-      .among-windows .window.front .picture { box-shadow: 0 0 0 5px var(--accent), 0 28px 64px var(--shade); }
+      :is(.window.behind, .in-space .window) p { opacity: 0; }
+      .in-space .picture { border-radius: 10px; box-shadow: 0 0 0 1px light-dark(#2e415326, #ffffff1f), 0 4px 12px var(--shade); }
+      .remove { display: none; position: absolute; top: 0; left: 0; translate: -50% -50%; transform: translate(var(--x), var(--y)); padding: 8px 14px; border: 0; border-radius: 18px; background: light-dark(#fff, #46536f); box-shadow: 0 4px 16px var(--shade); color: var(--ink); font: inherit; font-weight: 600; white-space: nowrap; }
+      .remove:hover { background: light-dark(#e0e7eb, #5a6990); }
+      .in-space:not(.dragging) .window:hover .remove { display: block; }
+      .in-space:not(.dragging) .window:hover .picture::after { content: ''; position: absolute; inset: 0; background: light-dark(#ffffff80, #00000080); }
+      .below:not(.in-space) .window.front .picture { box-shadow: 0 0 0 5px var(--accent), 0 28px 64px var(--shade); }
       .window.lifted .picture { opacity: .35; }
       .window.leaving { pointer-events: none; }
       /* Letting go: everything fades but the windows on their way to their real place. */
@@ -76,7 +90,7 @@
       #ghost .picture { transition: transform .12s; transform: scale(.3); }
       #ghost.small .picture { transform: scale(.12); }
 
-      @media (prefers-reduced-motion: reduce) { :root { --move: 0s; } #ghost .picture { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { :root { --time: 0s; } #ghost .picture { transition: none; } }
     </style>
   </head>
   <body>
@@ -90,7 +104,13 @@
         </div>
       </div>
       <p id="note" role="status"></p>
+      <div id="desk"></div>
       <div id="stage"></div>
+      <div id="layouts" class="pill">
+        <button class="layout" data-layout="2" aria-label="Halves"><svg width="36" height="24" fill="currentColor"><rect width="17" height="24" rx="4" /><rect x="19" width="17" height="24" rx="4" /></svg></button>
+        <button class="layout" data-layout="3" aria-label="Thirds"><svg width="36" height="24" fill="currentColor"><rect width="10.7" height="24" rx="3.5" /><rect x="12.7" width="10.6" height="24" rx="3.5" /><rect x="25.3" width="10.7" height="24" rx="3.5" /></svg></button>
+        <button class="layout" data-layout="4" aria-label="Quarters"><svg width="36" height="24" fill="currentColor"><rect width="17" height="11" rx="3.5" /><rect x="19" width="17" height="11" rx="3.5" /><rect y="13" width="17" height="11" rx="3.5" /><rect x="19" y="13" width="17" height="11" rx="3.5" /></svg></button>
+      </div>
     </div>
     <script src="overlay.js"></script>
   </body>

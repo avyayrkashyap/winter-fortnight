@@ -6,6 +6,7 @@
 //   release               {"released":true} once Option is no longer held
 //   mouse <x y w h>       sends clicks in that area here as {"mouse":type,x,y}; without an area, stops (see "Mouse")
 //   groups 1,2,3 4,5      the windows in each Space, which always appear together
+//   arrange X,Y,W,H 1,x,y,w,h ...   moves and resizes windows, inside the area X,Y,W,H
 //   stage                 with Stage Manager off, covers everything behind the focused window (see "Backdrop")
 // Needs Accessibility (list, focus) and Screen Recording (titles, shoot).
 #import <Cocoa/Cocoa.h>
@@ -384,6 +385,45 @@ static void focus(pid_t pid, uint32_t wid) {
     if (!wid || !gather(wid)) [app activateWithOptions:0];
 }
 
+static CGRect numbers(NSString *word, uint32_t *wid) {
+    NSArray<NSString *> *n = [word componentsSeparatedByString:@","];
+    if (wid) { *wid = n[0].intValue; n = [n subarrayWithRange:NSMakeRange(1, n.count - 1)]; }
+    return n.count == 4 ? CGRectMake(n[0].doubleValue, n[1].doubleValue, n[2].doubleValue, n[3].doubleValue) : CGRectNull;
+}
+
+static void place(id element, CGPoint p) {
+    id value = CFBridgingRelease(AXValueCreate(kAXValueCGPointType, &p));
+    AXUIElementSetAttributeValue((__bridge AXUIElementRef)element, kAXPositionAttribute, (__bridge CFTypeRef)value);
+}
+
+static void resize(id element, CGSize s) {
+    id value = CFBridgingRelease(AXValueCreate(kAXValueCGSizeType, &s));
+    AXUIElementSetAttributeValue((__bridge AXUIElementRef)element, kAXSizeAttribute, (__bridge CFTypeRef)value);
+}
+
+static void arrange(NSArray<NSString *> *words) {
+    CGRect inside = numbers(words[0], NULL);
+    for (NSUInteger i = 1; i < words.count; i++) {
+        uint32_t wid;
+        CGRect want = numbers(words[i], &wid);
+        id e = elements[@(wid)];
+        if (!e || CGRectIsNull(want) || CGRectIsNull(inside)) continue;
+        CGPoint at = CGPointZero;
+        id position = attribute(e, NSAccessibilityPositionAttribute);
+        if (position) AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &at);
+        if (CGPointEqualToPoint(at, want.origin) && CGSizeEqualToSize(real_size(e), want.size)) continue;
+        // Size first makes room to move, but it can be cut short by the edge of the display, so once more after moving.
+        resize(e, want.size);
+        place(e, want.origin);
+        resize(e, want.size);
+        // Many apps have a smallest size. One that is too big for its place overlaps the next, but stays on the display.
+        CGSize got = real_size(e);
+        CGPoint fit = { MAX(inside.origin.x, MIN(want.origin.x, CGRectGetMaxX(inside) - got.width)),
+            MAX(inside.origin.y, MIN(want.origin.y, CGRectGetMaxY(inside) - got.height)) };
+        if (got.width && !CGPointEqualToPoint(fit, want.origin)) place(e, fit);
+    }
+}
+
 static void shoot(uint32_t wid) {
     static dispatch_queue_t queue;      // off the main thread, so pictures never delay a key press
     if (!queue) queue = dispatch_queue_create("shoot", DISPATCH_QUEUE_SERIAL);
@@ -465,6 +505,7 @@ static void run(NSString *line) {
     else if ([w[0] isEqual:@"mouse"]) watch_mouse(w.count == 5
         ? CGRectMake(w[1].doubleValue, w[2].doubleValue, w[3].doubleValue, w[4].doubleValue) : CGRectZero);
     else if ([w[0] isEqual:@"groups"]) set_groups([w subarrayWithRange:NSMakeRange(1, w.count - 1)]);
+    else if ([w[0] isEqual:@"arrange"] && w.count > 1) arrange([w subarrayWithRange:NSMakeRange(1, w.count - 1)]);
     else if ([w[0] isEqual:@"focus"] && w.count == 3) focus(w[1].intValue, w[2].intValue);
     else if ([w[0] isEqual:@"shoot"]) for (NSUInteger i = 1; i < w.count; i++) shoot(w[i].intValue);
 }
