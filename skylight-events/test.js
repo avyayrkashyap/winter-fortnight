@@ -3,7 +3,7 @@ const { app, BrowserWindow } = require('electron')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const assert = require('node:assert')
-const { move, put, rowOf } = require('./switcher.js')
+const { move, put, rowOf, startAt } = require('./switcher.js')
 const wait = ms => new Promise(done => setTimeout(done, ms))
 
 function checkKeys() {
@@ -33,11 +33,21 @@ function checkSpaces() {
   assert.equal(ids(put(spaces, w(3, 10), 0)), '1,2,3') // the emptied Space is gone
   assert.equal(ids(put(spaces, w(1, 10), null)), '2 | 3')
 
-  // Window 2 has closed, and id 3 now belongs to another app: neither shows up.
-  const apps = [{ pid: 10, windows: [w(1, 10)] }, { pid: 30, windows: [w(3, 30)] }]
+  // Window 2 has closed, and id 3 now belongs to another app: neither is in a Space any more.
+  const show = row => row.map(e => `${e.pid ?? 'space'}:${e.windows.map(m => m.id)}`).join(' ')
+  const apps = [{ pid: 10, windows: [w(1, 10), w(4, 10)] }, { pid: 30, windows: [w(3, 30)] }, { pid: 40, windows: [] }]
+  assert.equal(show(rowOf(apps, spaces)), '10:4 30:3 40: space:1')
+  // An app whose only window is in a Space shows only there, and comes back when it is taken out.
+  spaces = put(spaces, w(3, 30), 0)
+  assert.equal(show(rowOf(apps, spaces)), '10:4 40: space:1,3')
+  assert.equal(show(rowOf(apps, put(spaces, w(3, 30), null))), '10:4 30:3 40: space:1')
+
   const row = rowOf(apps, spaces)
-  assert.equal(row.length, 3)
-  assert.deepEqual(row[2], { space: 0, pids: [10], windows: [w(1, 10)] })
+  const from = (front, key) => move({ row, at: startAt(row, front, key), win: 0, zone: 'row' }, key).at
+  assert.equal(from(w(4, 10), 'tab'), 1) // from an app, on to the next
+  assert.equal(from(w(3, 30), 'tab'), 0) // from the Space, back to the most recent app
+  assert.equal(from(w(3, 30), 'back'), 1)
+  assert.equal(from(w(1, 10), 'tab'), 1) // from the Space, but the front app has another window in the row: not that one
 }
 
 app.on('window-all-closed', () => {})

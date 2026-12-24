@@ -69,7 +69,8 @@ function spaceIcons(pids) {
 
 function windowNode(w) {
   const k = Math.min(1, 680 / w.width, 440 / w.height)
-  const node = el('div', { className: 'window' }, el('div', { className: 'picture' }), el('p', {}, w.title || w.app))
+  const node = el('div', { className: 'window' }, el('div', { className: 'picture' }), el('p', {}, w.title || w.app),
+    el('button', { className: 'remove' }, 'Remove from Space'))
   node.dataset.id = w.id
   node.style.setProperty('--w', `${w.width * k}px`)
   node.style.setProperty('--h', `${w.height * k}px`)
@@ -100,6 +101,7 @@ function render() {
   }
   $('switcher').className = zone === 'windows' ? 'among-windows' : ''
   $('switcher').classList.toggle('dragging', !!drag)
+  $('switcher').classList.toggle('in-space', !!current.pids)
 
   const apps = row.filter(e => e.pid)
   sync($('apps'), apps, a => a.pid, a => el('div', { ariaLabel: a.name }, iconOf(a.pid))).forEach((n, i) => mark(n, apps[i]))
@@ -198,7 +200,8 @@ addEventListener('pointerup', e => {
   } else if (wasPressed && selection) {
     const tile = e.target.closest('.tile')
     const front = selection.row[selection.at].windows[selection.win]
-    if (tile?.id === 'new') { if (front && !front.fullscreen) window.skylight.drop(front.id, 'new') }
+    if (e.target.closest('.remove')) window.skylight.drop(front.id, null)
+    else if (tile?.id === 'new') { if (front && !front.fullscreen) window.skylight.drop(front.id, 'new') }
     else if (tile) window.skylight.pick(Number(tile.dataset.at))
     else if (wasPressed.win) window.skylight.pick(selection.at, Number(wasPressed.node.dataset.win))
   }

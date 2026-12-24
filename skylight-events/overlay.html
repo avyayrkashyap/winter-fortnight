@@ -60,12 +60,15 @@
       .window p { position: absolute; top: calc(var(--h) / 2 * var(--k) * 1.1 + 20px); left: -126px; width: 252px; text-align: center; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transform: translateX(var(--x)); }
       .window.front p { top: calc(var(--h) / 2 + 20px); left: -340px; width: 680px; color: var(--ink); font-size: 20px; line-height: 26px; font-weight: 600; }
       .window.behind p { opacity: 0; }
+      .remove { display: none; position: absolute; top: calc(var(--h) / 2 + 58px); left: 0; translate: -50%; padding: 6px 14px; border: 0; border-radius: 16px; background: var(--pill); color: var(--ink); font: inherit; white-space: nowrap; }
+      .remove:hover { background: var(--hover); }
+      .in-space .window.front .remove { display: block; }
       .among-windows .window.front .picture { box-shadow: 0 0 0 5px var(--accent), 0 28px 64px var(--shade); }
       .window.lifted .picture { opacity: .35; }
       .window.leaving { pointer-events: none; }
       /* Letting go: everything fades but the windows on their way to their real place. */
       #row, #note, #none { transition: opacity var(--move); }
-      .landing :is(#row, #note, #none, .window p) { opacity: 0; }
+      .landing :is(#row, #note, #none, .window p, .remove) { opacity: 0; }
       #none { position: absolute; top: 190px; left: -340px; width: 680px; text-align: center; font-size: 16px; line-height: 24px; color: var(--quiet); }
       #none strong { display: block; margin-bottom: 6px; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--ink); }
 

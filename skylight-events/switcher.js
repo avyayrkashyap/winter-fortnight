@@ -38,13 +38,27 @@ function put(spaces, { id, pid }, to) {
 
 const latestFirst = (x, y) => (y.used ?? 0) - (x.used ?? 0)
 
-// Pure: the apps, then each Space that still has an open window.
+// Pure: the apps, then each Space that still has an open window. A window in a Space shows only there,
+// so an app with no other windows leaves the apps until one is taken out again.
 function rowOf(apps, spaces) {
   const open = new Map(apps.flatMap(a => a.windows).map(w => [w.id, w]))
-  return apps.concat(spaces.map((members, space) => {
+  const groups = spaces.map((members, space) => {
     const found = members.filter(m => open.get(m.id)?.pid === m.pid)
     return { space, pids: [...new Set(found.map(m => m.pid))], windows: found.map(m => open.get(m.id)).sort(latestFirst) }
-  }).filter(s => s.windows.length))
+  }).filter(s => s.windows.length)
+  const grouped = new Set(groups.flatMap(s => s.windows))
+  return apps
+    .map(a => ({ ...a, windows: a.windows.filter(w => !grouped.has(w)) }))
+    .filter((a, i) => a.windows.length || !apps[i].windows.length)
+    .concat(groups)
+}
+
+// Pure: where in the row the first key starts from. That is the front app, or the Space its window is in.
+// Spaces come last, so from a Space, Tab starts over at the app used most recently.
+function startAt(row, front, key) {
+  const here = row.findIndex(e => e.pids && e.windows.some(w => w.id === front?.id))
+  if (here < 0 || row[0].pid === front.pid) return 0
+  return key === 'tab' ? row.length - 1 : here
 }
 
 async function startSwitcher({ onProblem }) {
@@ -62,7 +76,8 @@ async function startSwitcher({ onProblem }) {
   let state = null // the selection while open
   let queued = null // keys pressed before the app list arrived; null when closed
   let dragging = false, letGo = false // letting go of Option during a drag waits for the drop
-  let showTimer, settleTimer, stageTimer, landTimer, backdropId
+  let showTimer, settleTimer, landTimer, backdropId
+  let stageTimers = [], stagedAt = 0
   let apps = [] // from the latest list
   const lastUsed = new Map() // window id -> when it was last seen in front
 
@@ -157,18 +172,22 @@ async function startSwitcher({ onProblem }) {
       a.windows.sort(latestFirst)
     }
     if (queued && !state && apps.length) {
-      select(queued.reduce(move, { row: rowOf(apps, spaces), at: 0, win: 0, zone: 'row' }))
+      const row = rowOf(apps, spaces)
+      select(queued.reduce(move, { row, at: startAt(row, front, queued[0]), win: 0, zone: 'row' }))
     }
     // Parked windows can only be photographed tiny or not at all, so they keep the picture from when they were on stage.
     const visible = apps.flatMap(a => a.windows).filter(w => !w.parked && (state || w.onScreen))
     if (visible.length) ask('shoot ' + visible.map(w => w.id).join(' '))
   }
 
-  // With Stage Manager off, the helper hides everything behind the focused window. Once now, once when things settle.
+  // With Stage Manager off, the helper hides everything behind the focused window. Now, and again as
+  // things settle: an event can arrive a moment before the change it is about.
   function stage() {
-    if (!stageTimer) ask('stage')
-    clearTimeout(stageTimer)
-    stageTimer = setTimeout(() => { stageTimer = null; ask('stage') }, 150)
+    stageTimers.forEach(clearTimeout)
+    stageTimers = [30, 150].map(ms => setTimeout(ask, ms, 'stage'))
+    if (Date.now() - stagedAt < 30) return // events come in bursts
+    stagedAt = Date.now()
+    ask('stage')
   }
 
   // Clicks reach the overlay by way of the helper, because a real one would bring this app to the front.
@@ -185,6 +204,7 @@ async function startSwitcher({ onProblem }) {
     const win = entry.windows[state.win]
     finish()
     ask(`focus ${win?.pid ?? entry.pid} ${win?.id ?? 0}`)
+    ask('stage') // now, while the overlay still covers the desktop
     // The switch has happened underneath. A full screen or parked window has no place here to glide to.
     if (!win || win.fullscreen || win.parked || !overlay.isVisible()) return hide()
     overlay.setIgnoreMouseEvents(true)
@@ -207,13 +227,14 @@ async function startSwitcher({ onProblem }) {
     fs.writeFile(spacesFile, JSON.stringify(spaces), err => { if (err) onProblem(`Couldn't save your Spaces. ${err.message}`) })
     askGroups()
     stage()
-    // Stay on the same app or Space, which may have moved along the row.
+    // Stay on the same app or Space, which may have moved along the row. If it is gone, follow the window.
     const before = state.row[state.at]
     const row = rowOf(apps, spaces)
     const same = row.findIndex(e => before.pid ? e.pid === before.pid
       : e.pids && e.windows.some(w => w.id !== id && before.windows.some(b => b.id === w.id)))
-    const at = same < 0 ? Math.min(state.at, row.length - 1) : same
-    select({ ...state, row, at, win: Math.min(state.win, Math.max(0, row[at].windows.length - 1)) })
+    if (same >= 0) return select({ ...state, row, at: same, win: Math.min(state.win, Math.max(0, row[same].windows.length - 1)) })
+    const at = row.findIndex(e => e.windows.some(w => w.id === id))
+    select({ row, at, win: row[at].windows.findIndex(w => w.id === id), zone: 'row' })
   })
 
   createInterface({ input: helper.stdout }).on('line', line => {
@@ -249,4 +270,4 @@ async function startSwitcher({ onProblem }) {
   }
 }
 
-module.exports = { startSwitcher, move, put, rowOf }
+module.exports = { startSwitcher, move, put, rowOf, startAt }

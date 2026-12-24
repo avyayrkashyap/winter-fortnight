@@ -246,6 +246,55 @@ static void raise_window(NSNumber *wid) {
     if (elements[wid]) AXUIElementPerformAction((__bridge AXUIElementRef)elements[wid], kAXRaiseAction);
 }
 
+static BOOL is_normal(NSDictionary *w) {
+    return ![w[(__bridge NSString *)kCGWindowLayer] intValue] && [w[(__bridge NSString *)kCGWindowAlpha] doubleValue] > 0;
+}
+
+static BOOL is_on_top(uint32_t wid) {
+    for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)))
+        if (is_normal(w)) return [w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] == wid;
+    return NO;
+}
+
+// Focuses a window and its app. False if WindowServer doesn't know the window.
+static BOOL bring_to_front(uint32_t wid) {
+    int cid = SLSMainConnectionID(), owner;
+    ProcessSerialNumber psn;
+    if (SLSGetWindowOwner(cid, wid, &owner) || SLSGetConnectionPSN(owner, &psn)) return NO;
+    _SLPSSetFrontProcessWithOptions(&psn, wid, 0x200);      // 0x200: the person asked for this
+    // A synthetic click-down and click-up record makes this window, not just its app, the key one.
+    uint8_t record[0xf8] = {0};
+    record[0x04] = 0xf8;
+    record[0x3a] = 0x10;
+    memcpy(record + 0x3c, &wid, 4);
+    memset(record + 0x20, 0xff, 0x10);
+    record[0x08] = 1; SLPSPostEventRecordTo(&psn, record);
+    record[0x08] = 2; SLPSPostEventRecordTo(&psn, record);
+    raise_window(@(wid));
+    return YES;
+}
+
+// Focuses a window, with the rest of its Space right behind it. Raising the others isn't enough: that can leave one
+// behind the app that was in front before. So each has its turn in front, unless they are all together already.
+static BOOL gather(uint32_t wid) {
+    NSArray *members = together(wid);
+    NSMutableSet *showing = [NSMutableSet set];     // never one on another desktop: that would switch desktops
+    BOOL others = NO, scattered = NO;
+    for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID))) {
+        NSNumber *id = w[(__bridge NSString *)kCGWindowNumber];
+        if (!is_normal(w)) continue;
+        if (![members containsObject:id]) others = YES;
+        else if (id.unsignedIntValue != wid) { scattered = scattered || others; [showing addObject:id]; }
+    }
+    if (scattered) for (NSNumber *m in members.reverseObjectEnumerator) if ([showing containsObject:m]) {
+        bring_to_front(m.unsignedIntValue);
+        for (int i = 0; i < 25 && !is_on_top(m.unsignedIntValue); i++) usleep(4000);    // the app does it when it gets to it
+    }
+    gathered = wid;
+    tries = 0;
+    return bring_to_front(wid);
+}
+
 static void put_backdrop_behind(uint32_t wid) {
     int cid = SLSMainConnectionID();
     if (stage_manager_on()) { [backdrop orderOut:nil]; staged = 0; return; }
@@ -257,16 +306,17 @@ static void put_backdrop_behind(uint32_t wid) {
     NSArray<NSNumber *> *members = together(wid);
     NSMutableSet *showing = [NSMutableSet set];
     NSDictionary *window = nil;
-    NSNumber *lowest = nil;
-    BOOL inPlace = NO, others = NO, scattered = NO;
+    NSNumber *highest = nil, *lowest = nil;
+    BOOL inPlace = NO, above = NO, others = NO, scattered = NO;
     for (NSDictionary *w in onScreen) {
         NSNumber *id = w[(__bridge NSString *)kCGWindowNumber];
         if (id.unsignedIntValue == wid) window = w;
         if (id.integerValue == backdrop.windowNumber) { inPlace = lowest && !others; continue; }
-        if ([w[(__bridge NSString *)kCGWindowLayer] intValue] || [w[(__bridge NSString *)kCGWindowAlpha] doubleValue] == 0) continue;
-        if (![members containsObject:id]) { others = others || lowest; continue; }
+        if (!is_normal(w)) continue;
+        if (![members containsObject:id]) { if (lowest) others = YES; else above = YES; continue; }
         scattered = scattered || others;
         inPlace = NO;       // until the backdrop turns up below this one
+        highest = highest ?: id;
         lowest = id;
         [showing addObject:id];
     }
@@ -275,15 +325,14 @@ static void put_backdrop_behind(uint32_t wid) {
     staged = wid;
     revealed = NO;
 
-    // Raising a window of an app that isn't in front lifts it to just behind the front app and leaves focus alone.
-    // It can take a second try, when the front app was still changing. After three, don't fight whatever is in between.
-    if (gathered != wid) tries = 0;
-    if (scattered && tries++ < 3) {
-        for (NSNumber *m in members.reverseObjectEnumerator) if (m.unsignedIntValue != wid && [showing containsObject:m]) raise_window(m);
-        raise_window(@(wid));
-        for (NSNumber *m in members) if (m.unsignedIntValue != wid && [showing containsObject:m]) lowest = m;
-    }
-    gathered = wid;
+    // Switched to some other way than Option+Tab: gather its Space, once it has come up from under the last app. After
+    // that, only keep the focused window on top: some apps, such as Arc, come up over it a moment late. After ten
+    // tries, don't fight whatever is in the way.
+    BOOL arrived = gathered != wid && !above;
+    if (arrived) { gathered = wid; tries = 0; }
+    if (arrived && scattered) gather(wid);
+    else if (highest.unsignedIntValue != wid && tries++ < 10) raise_window(@(wid));
+    if (scattered) for (NSNumber *m in members) if (m.unsignedIntValue != wid && [showing containsObject:m]) lowest = m;
 
     CGRect bounds;
     CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds);
@@ -325,31 +374,14 @@ static void focus(pid_t pid, uint32_t wid) {
     NSRunningApplication *app = nil;
     for (NSRunningApplication *a in apps) if (a.processIdentifier == pid) app = a;
     if (app.hidden) [app unhide];
-    gathered = 0;
     for (NSNumber *m in together(wid)) {        // bring back any of its Space that is hidden or minimised
         pid_t p;
         if (!elements[m] || AXUIElementGetPid((__bridge AXUIElementRef)elements[m], &p)) continue;
         for (NSRunningApplication *a in apps) if (a.processIdentifier == p && a.hidden) [a unhide];
-        AXUIElementSetAttributeValue((__bridge AXUIElementRef)elements[m], kAXMinimizedAttribute, kCFBooleanFalse);
+        if ([attribute(elements[m], NSAccessibilityMinimizedAttribute) boolValue])
+            AXUIElementSetAttributeValue((__bridge AXUIElementRef)elements[m], kAXMinimizedAttribute, kCFBooleanFalse);
     }
-    int cid = SLSMainConnectionID(), owner;
-    ProcessSerialNumber psn;
-    if (!wid || SLSGetWindowOwner(cid, wid, &owner) || SLSGetConnectionPSN(owner, &psn)) {
-        [app activateWithOptions:0];
-        return;
-    }
-
-    AXUIElementRef e = (__bridge AXUIElementRef)elements[@(wid)];
-    _SLPSSetFrontProcessWithOptions(&psn, wid, 0x200);      // 0x200: the person asked for this
-    // A synthetic click-down and click-up record makes this window, not just its app, the key one.
-    uint8_t record[0xf8] = {0};
-    record[0x04] = 0xf8;
-    record[0x3a] = 0x10;
-    memcpy(record + 0x3c, &wid, 4);
-    memset(record + 0x20, 0xff, 0x10);
-    record[0x08] = 1; SLPSPostEventRecordTo(&psn, record);
-    record[0x08] = 2; SLPSPostEventRecordTo(&psn, record);
-    if (e) AXUIElementPerformAction(e, kAXRaiseAction);
+    if (!wid || !gather(wid)) [app activateWithOptions:0];
 }
 
 static void shoot(uint32_t wid) {
