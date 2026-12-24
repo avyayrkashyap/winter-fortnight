@@ -105,10 +105,6 @@ function render() {
   }
   const { row, at, win, zone } = selection
   const current = row[at]
-  const mark = (node, entry, ...names) => {
-    node.className = ['tile', ...names, entry === current && 'picked', !entry.windows.length && 'bare'].filter(Boolean).join(' ')
-    node.dataset.at = row.indexOf(entry)
-  }
   $('switcher').className = zone === 'row' ? '' : 'below'
   $('switcher').classList.toggle('dragging', !!drag)
   $('switcher').classList.toggle('in-space', !!current.pids)
@@ -117,22 +113,21 @@ function render() {
     $('desk').style.setProperty('--w', `${current.area.width * k}px`)
     $('desk').style.setProperty('--h', `${current.area.height * k}px`)
     for (const node of $('layouts').children) {
-      const picked = Number(node.dataset.layout) === current.layout
+      const picked = node.dataset.layout === String(current.layout)
       node.classList.toggle('picked', picked)
       node.ariaPressed = picked
     }
   }
 
-  const apps = row.filter(e => e.pid)
-  sync($('apps'), apps, a => a.pid, a => el('div', { ariaLabel: a.name }, iconOf(a.pid))).forEach((n, i) => mark(n, apps[i]))
-
-  for (const node of $('spaces').querySelectorAll('.space')) node.remove()
-  for (const s of row.filter(e => e.pids)) {
-    const node = el('div', {}, ...spaceIcons(s.pids))
-    mark(node, s, 'space', s.pids.length === 1 && 'one')
-    node.dataset.to = s.space
-    $('new').before(node)
-  }
+  const tiles = (parent, entries) => sync(parent, entries, e => e.pid ?? `${e.space}:${e.pids}`,
+    e => el('div', { ariaLabel: e.name ?? 'Space' }, ...e.pid ? [iconOf(e.pid)] : spaceIcons(e.pids))).forEach((node, i) => {
+    const { pids, space, windows } = entries[i]
+    node.className = ['tile', pids && 'space', pids?.length === 1 && 'one', entries[i] === current && 'picked', !windows.length && 'bare'].filter(Boolean).join(' ')
+    node.dataset.at = row.indexOf(entries[i])
+    if (pids) node.dataset.to = space
+  })
+  tiles($('apps'), row.filter(e => !e.fresh))
+  tiles($('making'), row.filter(e => e.fresh)) // a new Space takes the plus's place, and the plus moves over
 
   const steps = last === null ? 0 : (at - last + row.length) % row.length
   // One step can wrap round the end of the row, and still counts as going that way.
@@ -223,7 +218,7 @@ addEventListener('pointerup', e => {
     const current = selection.row[selection.at]
     const front = current.pids ? null : current.windows[selection.win] // the plus takes one window, not a whole Space
     if (e.target.closest('.remove')) window.skylight.drop(wasPressed.win.id, null)
-    else if (layout) window.skylight.arrange(Number(layout.dataset.layout))
+    else if (layout) window.skylight.arrange(layout.dataset.layout)
     else if (tile?.id === 'new') { if (front && !front.fullscreen) window.skylight.drop(front.id, 'new') }
     else if (tile) window.skylight.pick(Number(tile.dataset.at))
     else if (wasPressed.win && !current.pids) window.skylight.pick(selection.at, Number(wasPressed.node.dataset.win))

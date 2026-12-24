@@ -14,7 +14,7 @@ const QUICK_TAP = 120 // ms. Released sooner than this, it switches without show
 const REFOCUS = [804, 808, 815, 816, 1325, 1326, 1401, 1508]
 const LAND = 260 // ms for windows to glide from the overlay to their real place, as in overlay.html
 const GAP = 8 // points between the windows of a Space, as in macOS's own tiling
-const LAYOUTS = [2, 3, 4] // halves, thirds, quarters. A layout is its number of places.
+const LAYOUTS = [2, 3, '1+2', 4] // halves, thirds, a half and two quarters, quarters. In the order of the icons in overlay.html.
 const SETTLE = 700 // ms for Stage Manager to finish moving windows before they are photographed
 
 // Pure: takes { row, at, win, zone } and a key, returns the new selection. A Space is selected as a whole:
@@ -34,20 +34,24 @@ function move(s, key) {
 }
 
 // Pure: puts a window in the Space at index `to` (spaces.length makes a new one), or in none if `to` is null.
-// A window is in one Space at most, and a Space with no windows left is gone. A Space is { windows, layout }.
+// A window is in one Space at most, and a Space with no windows left is gone. A Space is { windows, layout, fresh }.
 // The layout is only there if the person chose one, and is forgotten when a window comes or goes.
+// Fresh means made but not used yet.
 function put(spaces, { id, pid }, to) {
   const member = spaces.flatMap(s => s.windows).find(w => w.id === id && w.pid === pid) ?? { id, pid }
   const next = spaces.map(s => s.windows.filter(w => w.id !== id))
   if (to !== null) next[to] = [...(next[to] ?? []), member]
   return next
-    .map((windows, i) => windows.length === spaces[i]?.windows.length ? spaces[i] : { windows })
+    .map((windows, i) => !spaces[i] ? { windows, fresh: true }
+      : windows.length === spaces[i].windows.length ? spaces[i] : { windows, fresh: spaces[i].fresh })
     .filter(s => s.windows.length)
 }
 
-// Pure: the places of a layout in an area: columns, or two by two.
+// Pure: the places of a layout in an area: columns, two by two, or a half with two quarters beside it.
 // ponytail: always columns, also on a display that stands upright. Swap the two if anyone uses one.
-function places(layout, { x, y, width, height }) {
+function places(layout, area) {
+  if (layout === '1+2') return [places(2, area)[0], places(4, area)[1], places(4, area)[3]]
+  const { x, y, width, height } = area
   const columns = layout === 4 ? 2 : layout, rows = layout / columns
   const w = Math.floor((width - GAP * (columns + 1)) / columns), h = Math.floor((height - GAP * (rows + 1)) / rows)
   return Array.from({ length: layout }, (_, i) => (
@@ -56,8 +60,9 @@ function places(layout, { x, y, width, height }) {
 
 const latestFirst = (x, y) => (y.used ?? 0) - (x.used ?? 0)
 
-// Pure: the apps, then each Space that still has an open window. A window in a Space shows only there,
-// so an app with no other windows leaves the apps until one is taken out again. While a window is full screen
+// Pure: the apps, and each Space that still has an open window, the one used last first. A fresh Space waits at the end,
+// by the plus it was made with, and leaves its apps where they were. A window in a Space shows
+// only there, so an app with no other windows leaves the row until one is taken out again. While a window is full screen
 // it can't be beside the others, so it counts as out of its Space. `areaOf` gives the usable part of a window's display.
 function rowOf(apps, spaces, areaOf) {
   const open = new Map(apps.flatMap(a => a.windows).map(w => [w.id, w]))
@@ -69,22 +74,25 @@ function rowOf(apps, spaces, areaOf) {
     const area = areaOf(windows[front])
     const at = places(layout, area)
     // With more windows than places, the rest go behind the first ones.
-    const frames = windows.map((_, i) => at[i % layout])
-    return { space, pids: [...new Set(windows.map(w => w.pid))], windows, front, layout, area, frames }
+    const frames = windows.map((_, i) => at[i % at.length])
+    return { space, fresh: s.fresh, pids: [...new Set(windows.map(w => w.pid))], windows, front, layout, area, frames }
   }).filter(Boolean)
   const grouped = new Set(groups.flatMap(s => s.windows))
+
+  // macOS gives the apps in order of use, and an app's place counts for the window used last. Its other windows can be
+  // elsewhere in the row. They come before the first app that was last used before they were, or at the end if unknown.
+  const rank = new Map()
+  const waiting = new Set(groups.filter(s => s.fresh).flatMap(s => s.windows))
+  apps.forEach((a, i) => a.windows.filter(w => !waiting.has(w)).sort(latestFirst).forEach((w, j) => {
+    const older = apps.findIndex((b, k) => k > i && Math.max(0, ...b.windows.map(v => v.used ?? 0)) < (w.used ?? 0))
+    rank.set(w, !j ? i : older < 0 ? apps.length : older - .5)
+  }))
+  const rankOf = e => e.fresh ? apps.length + 1 : e.windows.length ? Math.min(...e.windows.map(w => rank.get(w))) : apps.findIndex(a => a.pid === e.pid)
   return apps
     .map(a => ({ ...a, windows: a.windows.filter(w => !grouped.has(w)) }))
     .filter((a, i) => a.windows.length || !apps[i].windows.length)
     .concat(groups)
-}
-
-// Pure: where in the row the first key starts from. That is the front app, or the Space its window is in.
-// Spaces come last, so from a Space, Tab starts over at the app used most recently.
-function startAt(row, front, key) {
-  const here = row.findIndex(e => e.pids && e.windows.some(w => w.id === front?.id))
-  if (here < 0 || row[0].pid === front.pid) return 0
-  return key === 'tab' ? row.length - 1 : here
+    .sort((x, y) => rankOf(x) - rankOf(y))
 }
 
 async function startSwitcher({ onProblem }) {
@@ -105,6 +113,7 @@ async function startSwitcher({ onProblem }) {
   let showTimer, settleTimer, landTimer, backdropId
   let stageTimers = [], stagedAt = 0
   let apps = [] // from the latest list
+  let frontId // the front window in the latest list
   const lastUsed = new Map() // window id -> when it was last seen in front
 
   // Window ids last until the window closes, so Spaces survive a restart of this app but not of the Mac.
@@ -134,6 +143,12 @@ async function startSwitcher({ onProblem }) {
   function select(next) {
     state = next
     draw('select', state)
+  }
+
+  function use(space) {
+    if (!space.fresh) return
+    delete space.fresh
+    save()
   }
 
   function setLayout(layout) {
@@ -215,7 +230,14 @@ async function startSwitcher({ onProblem }) {
   function onList(list) {
     apps = list
     const front = apps[0]?.windows.find(w => w.onScreen)
-    if (front) lastUsed.set(front.id, Date.now())
+    if (front) {
+      // A Space is used as a whole. Opening it gives each of its apps a turn in front, so they all move up in macOS's order.
+      const space = spaces.find(s => s.windows.some(w => w.id === front.id))
+      for (const w of space?.windows ?? []) lastUsed.set(w.id, Date.now() - 1)
+      lastUsed.set(front.id, Date.now())
+      if (space && frontId && front.id !== frontId) use(space) // switched to some other way than Option+Tab
+    }
+    frontId = front?.id
     draw('apps', apps)
     for (const a of apps) {
       delete a.icon // the overlay has it now
@@ -224,7 +246,8 @@ async function startSwitcher({ onProblem }) {
     }
     if (queued && !state && apps.length) {
       const row = rowNow()
-      select(queued.reduce(move, { row, at: startAt(row, front, queued[0]), win: 0, zone: 'row' }))
+      const at = Math.max(0, row.findIndex(e => e.windows.includes(front))) // the first one, unless it is in a fresh Space
+      select(queued.reduce(move, { row, at, win: 0, zone: 'row' }))
     }
     // Parked windows can only be photographed tiny or not at all, so they keep the picture from when they were on stage.
     const visible = apps.flatMap(a => a.windows).filter(w => !w.parked && (state || w.onScreen))
@@ -255,7 +278,10 @@ async function startSwitcher({ onProblem }) {
     const win = entry.windows[entry.front ?? state.win]
     finish()
     ask(`focus ${win?.pid ?? entry.pid} ${win?.id ?? 0}`)
-    if (entry.pids) layOut(entry)
+    if (entry.pids) {
+      use(spaces[entry.space])
+      layOut(entry)
+    }
     ask('stage') // now, while the overlay still covers the desktop
     // The switch has happened underneath. A full screen or parked window has no place here to glide to.
     if (!win || win.fullscreen || win.parked || !overlay.isVisible()) return hide()
@@ -268,7 +294,7 @@ async function startSwitcher({ onProblem }) {
   ipcMain.on('pick', (_, { at, win }) => {
     if (state) select({ ...state, at, win: win ?? 0, zone: win === undefined ? 'row' : 'windows' })
   })
-  ipcMain.on('arrange', (_, layout) => setLayout(layout))
+  ipcMain.on('arrange', (_, name) => setLayout(LAYOUTS.find(l => String(l) === name)))
   ipcMain.on('drag', (_, on) => {
     dragging = on
     if (!on && letGo) { letGo = false; onReleased() }
@@ -333,4 +359,4 @@ async function startSwitcher({ onProblem }) {
   }
 }
 
-module.exports = { startSwitcher, move, put, places, rowOf, startAt }
+module.exports = { startSwitcher, move, put, places, rowOf }

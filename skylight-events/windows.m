@@ -131,7 +131,11 @@ static CGSize real_size(id element) {
 
 static void list(void) {
     int cid = SLSMainConnectionID();
-    NSArray *infos = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    // Only the list of windows on screen is in order, front to back. The others go after those.
+    NSMutableArray *infos = [CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID)) mutableCopy];
+    NSSet *showing = [NSSet setWithArray:[infos valueForKey:(id)kCGWindowNumber]];
+    for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID)))
+        if (![showing containsObject:w[(id)kCGWindowNumber]]) [infos addObject:w];
     NSMutableDictionary<NSNumber *, NSMutableArray *> *byPid = [NSMutableDictionary dictionary];
     for (NSDictionary *w in infos) {
         if ([w[(id)kCGWindowLayer] intValue] || [w[(id)kCGWindowAlpha] doubleValue] == 0) continue;
