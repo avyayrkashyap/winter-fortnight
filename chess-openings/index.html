@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Chess Openings</title>
+    <meta name="theme-color" content="#f8d3da" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Openings" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/192.png" />
+    <link rel="apple-touch-icon" href="icons/180.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Besley:wght@600;800&family=Libre+Franklin:wght@400;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body data-paper="pink">
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <!-- dark squares in the small diagrams are hatched, like printed chess books -->
+        <pattern id="hatch" width="5.6" height="5.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <path d="M0 0V5.6" stroke="#16224f" stroke-width="2.6" />
+        </pattern>
+        <g id="base"><path d="M10.5 38.5v-3.2q0-2.8 2.8-2.8h18.4q2.8 0 2.8 2.8v3.2z" /></g>
+        <symbol id="p" viewBox="0 0 45 45">
+          <g fill="var(--body)" stroke="var(--line)" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M19.4 20.5c0 5.5-2 8.7-5.4 12h17c-3.4-3.3-5.4-6.5-5.4-12z" /><circle cx="22.5" cy="14.8" r="6" /><use href="#base" />
+          </g>
+        </symbol>
+        <symbol id="r" viewBox="0 0 45 45">
+          <g fill="var(--body)" stroke="var(--line)" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M15.5 17.5h14l1.5 15h-17z" /><path d="M11.5 8h5.2v3.6h3.3V8h5v3.6h3.3V8h5.2v7.2l-3 3.3H14.5l-3-3.3z" /><use href="#base" />
+          </g>
+        </symbol>
+        <symbol id="b" viewBox="0 0 45 45">
+          <g fill="var(--body)" stroke="var(--line)" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M22.5 9.5c-5.5 4.3-8.7 9-8.7 13.5 0 4 1.7 7 4.2 9.5h9c2.5-2.5 4.2-5.5 4.2-9.5 0-4.5-3.2-9.2-8.7-13.5z" /><circle cx="22.5" cy="7.4" r="2.5" /><use href="#base" />
+          </g>
+          <path d="M22.5 16.5v9M18.5 20.5h8" stroke="var(--detail)" stroke-width="2" stroke-linecap="round" />
+        </symbol>
+        <symbol id="n" viewBox="0 0 45 45">
+          <path d="M14.5 32.5c.3-5.5 5.8-7.5 7-12-2.3.3-4 1.2-5.8 2.3l-3.4 2c-1.9.9-4.3-1.5-3.5-3.5l3.7-7c1-3.4 3-5.6 6-7l.7-4 3.8 3.2c7.7 1.7 11.2 9 9.5 26z" fill="var(--body)" stroke="var(--line)" stroke-width="1.8" stroke-linejoin="round" />
+          <use href="#base" fill="var(--body)" stroke="var(--line)" stroke-width="1.8" stroke-linejoin="round" />
+          <circle cx="18" cy="13.8" r="1.5" fill="var(--detail)" />
+        </symbol>
+        <symbol id="q" viewBox="0 0 45 45">
+          <g fill="var(--body)" stroke="var(--line)" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M13.5 32.5 8 14.5l7.7 7.2 1.3-11 5.5 10 5.5-10 1.3 11 7.7-7.2-5.5 18z" />
+            <circle cx="8" cy="13" r="2.3" /><circle cx="17" cy="9" r="2.3" /><circle cx="28" cy="9" r="2.3" /><circle cx="37" cy="13" r="2.3" /><use href="#base" />
+          </g>
+          <path d="M15.8 28.5h13.4" stroke="var(--detail)" stroke-width="1.8" stroke-linecap="round" />
+        </symbol>
+        <symbol id="k" viewBox="0 0 45 45">
+          <path d="M22.5 4.5v9M18.7 8h7.6" stroke="var(--line)" stroke-width="2.8" stroke-linecap="round" />
+          <g fill="var(--body)" stroke="var(--line)" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M22.5 17c-3.5-5.5-14-4.5-14 3.2 0 5 4 7.3 5 12.3h18c1-5 5-7.3 5-12.3 0-7.7-10.5-8.7-14-3.2z" /><use href="#base" />
+          </g>
+          <path d="M22.5 18v9M15.8 28.5h13.4" stroke="var(--detail)" stroke-width="1.8" stroke-linecap="round" fill="none" />
+        </symbol>
+      </defs>
+    </svg>
+    <main id="app"><p class="offline">The app could not start. Check your internet connection, then reload.</p></main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

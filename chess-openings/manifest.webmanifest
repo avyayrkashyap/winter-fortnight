@@ -1,0 +1,15 @@
+{
+  "name": "Chess Openings",
+  "short_name": "Openings",
+  "description": "Learn chess openings move by move: the idea, the defence and the history.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8d3da",
+  "theme_color": "#f8d3da",
+  "icons": [
+    { "src": "icons/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
